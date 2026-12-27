@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dps-cric-ops.local/schemas/ball_event.schema.json",
+  "title": "BallEventInput",
+  "type": "object",
+  "required": ["client_event_id", "innings_number", "striker_id", "non_striker_id", "bowler_id"],
+  "properties": {
+    "client_event_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "event_type": {
+      "type": "string",
+      "enum": ["DELIVERY", "UNDO", "EDIT", "SWAP_STRIKE", "CHANGE_BOWLER", "RETIRE_HURT", "END_INNINGS", "START_SUPER_OVER", "REVISE_TARGET"],
+      "default": "DELIVERY"
+    },
+    "innings_number": { "type": "integer", "minimum": 1, "maximum": 6 },
+    "striker_id": { "type": "string", "minLength": 1 },
+    "non_striker_id": { "type": "string", "minLength": 1 },
+    "bowler_id": { "type": "string", "minLength": 1 },
+    "runs_off_bat": { "type": "integer", "minimum": 0, "maximum": 7, "default": 0 },
+    "extra_type": {
+      "type": "string",
+      "enum": ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"],
+      "default": "NONE"
+    },
+    "extra_runs": { "type": "integer", "minimum": 0, "maximum": 10, "default": 0 },
+    "overthrow_runs": { "type": "integer", "minimum": 0, "maximum": 10, "default": 0 },
+    "is_wicket": { "type": "boolean", "default": false },
+    "dismissal_type": {
+      "type": ["string", "null"],
+      "enum": ["BOWLED", "CAUGHT", "LBW", "RUN_OUT", "STUMPED", "HIT_WICKET", "RETIRED_HURT", "RETIRED_OUT", "OBSTRUCTING_FIELD", null]
+    },
+    "dismissed_batter_id": { "type": ["string", "null"] },
+    "fielder_id": { "type": ["string", "null"] },
+    "next_batter_id": { "type": ["string", "null"] },
+    "replaces_event_id": { "type": ["string", "null"] },
+    "revised_target": { "type": ["integer", "null"], "minimum": 1 },
+    "revised_overs": { "type": ["number", "null"], "minimum": 0.1 },
+    "allow_consecutive_override": { "type": "boolean", "default": false },
+    "commentary": { "type": ["string", "null"], "maxLength": 500 }
+  },
+  "additionalProperties": false
+}
