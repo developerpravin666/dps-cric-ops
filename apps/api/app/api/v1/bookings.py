@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, Query
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, get_auth_context, require_roles, resolve_public_tenant
@@ -13,18 +13,30 @@ from app.models.booking import Booking, Ground, Slot, Surface
 from app.models.tenant import Tenant
 from app.schemas.booking import (
     BookingOut,
+    BookingUpdateRequest,
     ConfirmBookingRequest,
     GenerateSlotsRequest,
     GroundCreate,
     GroundOut,
     GroundUpdate,
     HoldBookingRequest,
+    PaymentReceivedRequest,
+    RefundBookingRequest,
     SlotOut,
     SurfaceCreate,
     SurfaceOut,
     SurfaceUpdate,
 )
-from app.services.booking_service import cancel_booking, confirm_booking, expire_stale_holds, hold_slot
+from app.services.booking_service import (
+    ACTIVE_BOOKING_STATUSES,
+    cancel_booking,
+    confirm_booking,
+    expire_stale_holds,
+    hold_slot,
+    mark_payment_received,
+    refund_booking,
+    update_booking,
+)
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -329,20 +341,45 @@ async def list_ground_slots(
     now = datetime.now(timezone.utc)
 
     conditions = [Slot.tenant_id == tenant.id, Slot.ground_id == ground_id]
+    day_start: datetime | None = None
     if date:
         day_start = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         day_end = day_start + timedelta(days=1)
         conditions.extend([Slot.start_time >= day_start, Slot.start_time < day_end])
 
     slot_res = await session.execute(select(Slot).where(and_(*conditions)).order_by(Slot.start_time.asc()))
-    slots = slot_res.scalars().all()
+    slots = list(slot_res.scalars().all())
+
+    # Auto-generate default 2-hour slots (06:00–22:00) when a date is selected and none exist yet
+    if day_start is not None and len(slots) == 0:
+        g_res = await session.execute(
+            select(Ground).where(and_(Ground.tenant_id == tenant.id, Ground.id == ground_id))
+        )
+        ground = g_res.scalar_one_or_none()
+        if ground is not None:
+            default_price = float(ground.hourly_rate) * 2
+            new_slots: list[Slot] = []
+            for hour in range(6, 22, 2):
+                st = day_start + timedelta(hours=hour)
+                s = Slot(
+                    tenant_id=tenant.id,
+                    ground_id=ground_id,
+                    start_time=st,
+                    end_time=st + timedelta(hours=2),
+                    price=default_price,
+                )
+                session.add(s)
+                new_slots.append(s)
+            await session.flush()
+            slots = new_slots
+            await session.commit()
 
     booking_res = await session.execute(
         select(Booking).where(
             and_(
                 Booking.tenant_id == tenant.id,
                 Booking.ground_id == ground_id,
-                Booking.status.in_(["HELD", "CONFIRMED"]),
+                Booking.status.in_(ACTIVE_BOOKING_STATUSES),
             )
         )
     )
@@ -373,32 +410,93 @@ async def list_ground_slots(
     return out
 
 
+def _serialize_booking(b: Booking, ground: Ground | None = None, slot: Slot | None = None) -> BookingOut:
+    data = BookingOut.model_validate(b)
+    if ground is not None:
+        data.ground_name = ground.name
+    if slot is not None:
+        data.slot_start_time = slot.start_time
+        data.slot_end_time = slot.end_time
+    return data
+
+
 @router.get("/me", response_model=list[BookingOut])
 async def list_my_bookings(
     ctx: AuthContext = Depends(get_auth_context),
     session: AsyncSession = Depends(get_db),
 ) -> list[BookingOut]:
     res = await session.execute(
-        select(Booking)
+        select(Booking, Ground, Slot)
+        .join(Ground, Booking.ground_id == Ground.id)
+        .join(Slot, Booking.slot_id == Slot.id)
         .where(and_(Booking.tenant_id == ctx.tenant_id, Booking.booked_by_user_id == ctx.user_id))
-        .order_by(Booking.created_at.desc())
+        .order_by(Slot.start_time.desc())
         .limit(100)
     )
-    return [BookingOut.model_validate(b) for b in res.scalars().all()]
+    return [_serialize_booking(b, g, s) for b, g, s in res.all()]
 
 
 @router.get("", response_model=list[BookingOut])
 async def list_all_bookings(
-    ctx: AuthContext = Depends(require_roles("tenant_owner", "tenant_admin")),
+    date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    status: str | None = Query(default=None),
+    ground_id: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    ctx: AuthContext = Depends(get_auth_context),
     session: AsyncSession = Depends(get_db),
 ) -> list[BookingOut]:
+    await expire_stale_holds(session, ctx.tenant_id)
+    is_admin = ctx.is_superadmin or ctx.role in ("platform_admin", "tenant_owner", "tenant_admin")
+
+    conditions = [Booking.tenant_id == ctx.tenant_id]
+    if not is_admin:
+        conditions.append(Booking.booked_by_user_id == ctx.user_id)
+    if status and status.upper() != "ALL":
+        conditions.append(Booking.status == status.upper())
+    if ground_id and ground_id != "ALL":
+        conditions.append(Booking.ground_id == ground_id)
+    if date:
+        day_start = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        day_end = day_start + timedelta(days=1)
+        conditions.extend([Slot.start_time >= day_start, Slot.start_time < day_end])
+    if search and search.strip():
+        q = f"%{search.strip().lower()}%"
+        conditions.append(
+            or_(
+                func.lower(func.coalesce(Booking.booking_code, "")).like(q),
+                func.lower(func.coalesce(Booking.customer_name, "")).like(q),
+                func.lower(func.coalesce(Booking.customer_phone, "")).like(q),
+                func.lower(func.coalesce(Booking.team_name, "")).like(q),
+            )
+        )
+
     res = await session.execute(
-        select(Booking)
-        .where(Booking.tenant_id == ctx.tenant_id)
-        .order_by(Booking.created_at.desc())
+        select(Booking, Ground, Slot)
+        .join(Ground, Booking.ground_id == Ground.id)
+        .join(Slot, Booking.slot_id == Slot.id)
+        .where(and_(*conditions))
+        .order_by(Slot.start_time.asc())
         .limit(200)
     )
-    return [BookingOut.model_validate(b) for b in res.scalars().all()]
+    return [_serialize_booking(b, g, s) for b, g, s in res.all()]
+
+
+@router.get("/{booking_id}", response_model=BookingOut)
+async def get_booking_detail(
+    booking_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    session: AsyncSession = Depends(get_db),
+) -> BookingOut:
+    res = await session.execute(
+        select(Booking, Ground, Slot)
+        .join(Ground, Booking.ground_id == Ground.id)
+        .join(Slot, Booking.slot_id == Slot.id)
+        .where(and_(Booking.tenant_id == ctx.tenant_id, Booking.id == booking_id))
+    )
+    row = res.first()
+    if row is None:
+        raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
+    return _serialize_booking(row[0], row[1], row[2])
 
 
 @router.post("/hold", response_model=BookingOut, status_code=201)
@@ -408,6 +506,7 @@ async def create_hold(
     ctx: AuthContext = Depends(get_auth_context),
     session: AsyncSession = Depends(get_db),
 ) -> BookingOut:
+    is_admin = ctx.is_superadmin or ctx.role in ("platform_admin", "tenant_owner", "tenant_admin")
     key = idempotency_key or payload.idempotency_key
     booking = await hold_slot(
         session,
@@ -420,6 +519,33 @@ async def create_hold(
         customer_phone=payload.customer_phone,
         team_name=payload.team_name,
         notes=payload.notes,
+        amount=payload.amount if is_admin else None,
+        negotiation_note=payload.negotiation_note if is_admin else None,
+    )
+    return BookingOut.model_validate(booking)
+
+
+@router.put("/{booking_id}", response_model=BookingOut)
+async def edit_booking(
+    booking_id: str,
+    payload: BookingUpdateRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+    session: AsyncSession = Depends(get_db),
+) -> BookingOut:
+    is_admin = ctx.is_superadmin or ctx.role in ("platform_admin", "tenant_owner", "tenant_admin")
+    booking = await update_booking(
+        session,
+        ctx.tenant_id,
+        booking_id,
+        customer_name=payload.customer_name,
+        customer_phone=payload.customer_phone,
+        team_name=payload.team_name,
+        notes=payload.notes,
+        amount=payload.amount,
+        negotiation_note=payload.negotiation_note,
+        payment_method=payload.payment_method,
+        payment_ref=payload.payment_ref,
+        allow_amount_edit=is_admin,
     )
     return BookingOut.model_validate(booking)
 
@@ -431,11 +557,35 @@ async def confirm(
     ctx: AuthContext = Depends(get_auth_context),
     session: AsyncSession = Depends(get_db),
 ) -> BookingOut:
+    is_admin = ctx.is_superadmin or ctx.role in ("platform_admin", "tenant_owner", "tenant_admin")
     booking = await confirm_booking(
         session,
         ctx.tenant_id,
         booking_id,
         payment_ref=payload.payment_ref if payload else None,
+        amount=payload.amount if payload else None,
+        negotiation_note=payload.negotiation_note if payload else None,
+        payment_method=payload.payment_method if payload else None,
+        allow_amount_edit=is_admin,
+    )
+    return BookingOut.model_validate(booking)
+
+
+@router.post("/{booking_id}/payment", response_model=BookingOut)
+async def mark_paid(
+    booking_id: str,
+    payload: PaymentReceivedRequest,
+    ctx: AuthContext = Depends(require_roles("tenant_owner", "tenant_admin")),
+    session: AsyncSession = Depends(get_db),
+) -> BookingOut:
+    booking = await mark_payment_received(
+        session,
+        ctx.tenant_id,
+        booking_id,
+        payment_method=payload.payment_method,
+        payment_ref=payload.payment_ref,
+        amount=payload.amount,
+        negotiation_note=payload.negotiation_note,
     )
     return BookingOut.model_validate(booking)
 
@@ -447,4 +597,22 @@ async def cancel(
     session: AsyncSession = Depends(get_db),
 ) -> BookingOut:
     booking = await cancel_booking(session, ctx.tenant_id, booking_id)
+    return BookingOut.model_validate(booking)
+
+
+@router.post("/{booking_id}/refund", response_model=BookingOut)
+async def refund(
+    booking_id: str,
+    payload: RefundBookingRequest,
+    ctx: AuthContext = Depends(require_roles("tenant_owner", "tenant_admin")),
+    session: AsyncSession = Depends(get_db),
+) -> BookingOut:
+    booking = await refund_booking(
+        session,
+        ctx.tenant_id,
+        booking_id,
+        refund_amount=payload.refund_amount,
+        refund_ref=payload.refund_ref,
+        notes=payload.notes,
+    )
     return BookingOut.model_validate(booking)

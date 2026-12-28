@@ -117,12 +117,54 @@ export const holdBookingSchema = z.object({
   slot_id: z.string().min(1, "Select a slot"),
   idempotency_key: z.string().min(4).max(128),
   customer_name: z.string().trim().min(1, "Customer name is required").max(160),
-  customer_phone: z.string().trim().max(32).optional(),
+  customer_phone: z
+    .string()
+    .trim()
+    .min(1, "Phone number is required")
+    .regex(/^[+\d\s-]{8,20}$/, "Enter a valid phone number"),
   team_name: z.string().trim().max(140).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  amount: z.coerce
+    .number({ message: "Price is required" })
+    .gt(0, "Price is required and must be greater than 0"),
+  negotiation_note: z.string().trim().max(500).nullable().optional(),
+});
+
+export const updateBookingSchema = z.object({
+  customer_name: z.string().trim().min(1, "Customer name is required").max(160),
+  customer_phone: z
+    .string()
+    .trim()
+    .min(1, "Phone number is required")
+    .regex(/^[+\d\s-]{8,20}$/, "Enter a valid phone number"),
+  team_name: z.string().trim().max(140).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  amount: z.coerce
+    .number({ message: "Price is required" })
+    .gt(0, "Price is required and must be greater than 0"),
+  negotiation_note: z.string().trim().max(500).nullable().optional(),
+  payment_method: z.string().trim().max(32).nullable().optional(),
+  payment_ref: z.string().trim().max(120).nullable().optional(),
 });
 
 export const confirmBookingSchema = z.object({
+  amount: z.coerce.number().min(0, "Amount cannot be negative").optional(),
+  negotiation_note: z.string().trim().max(500).nullable().optional(),
+  payment_method: z.string().trim().max(32).nullable().optional(),
   payment_ref: z.string().trim().max(120).nullable().optional(),
+});
+
+export const paymentReceivedSchema = z.object({
+  payment_method: z.enum(["UPI", "CASH", "CARD", "BANK_TRANSFER"]),
+  payment_ref: z.string().trim().max(120).nullable().optional(),
+  amount: z.coerce.number().min(0, "Amount cannot be negative").optional(),
+  negotiation_note: z.string().trim().max(500).nullable().optional(),
+});
+
+export const refundBookingSchema = z.object({
+  refund_amount: z.coerce.number().min(0, "Refund amount cannot be negative"),
+  refund_ref: z.string().trim().max(120).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
 });
 
 // -----------------------------------------------------------------------------
@@ -145,6 +187,21 @@ export const addTeamSchema = z.object({
     .toUpperCase()
     .min(2, "Short code must be 2–10 characters")
     .max(10),
+});
+
+// -----------------------------------------------------------------------------
+// Player Schemas
+// -----------------------------------------------------------------------------
+export const playerRoleSchema = z.enum(["batter", "bowler", "all_rounder", "wicket_keeper"]);
+
+export const createPlayerSchema = z.object({
+  full_name: z.string().trim().min(2, "Player name is required").max(140),
+  nickname: z.string().trim().max(80).nullable().optional(),
+  team_id: z.string().nullable().optional(),
+  jersey_number: z
+    .union([z.literal(""), z.null(), z.undefined(), z.coerce.number().int().min(0).max(999)])
+    .transform((v) => (v === "" || v === undefined ? null : v)),
+  role: playerRoleSchema,
 });
 
 // -----------------------------------------------------------------------------

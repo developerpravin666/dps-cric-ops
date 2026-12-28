@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiRequest, DEFAULT_TENANT_SLUG, formatNRR, type AuthSession } from "../lib/api";
 import { addTeamSchema, createTournamentSchema, parseOrThrow } from "../lib/schemas";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface TournamentItem {
   id: string;
@@ -54,6 +55,12 @@ export function TournamentHubPage({ session, onRequireAuth }: Props) {
   const [tOvers, setTOvers] = useState(20);
   const [newTeamName, setNewTeamName] = useState("");
   const [newTeamCode, setNewTeamCode] = useState("");
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   const loadTournaments = useCallback(async () => {
     try {
@@ -217,20 +224,35 @@ export function TournamentHubPage({ session, onRequireAuth }: Props) {
                     <button
                       type="button"
                       className="ball-edit-btn"
-                      onClick={async () => {
+                      onClick={() => {
                         if (!session) return;
-                        await apiRequest(
-                          `/tournaments/${t.id}`,
-                          {
-                            method: "PUT",
-                            body: JSON.stringify({
-                              name: t.name,
-                              status: t.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
-                            }),
-                          },
-                          session.access_token
-                        );
-                        await loadTournaments();
+                        const run = async () => {
+                          await apiRequest(
+                            `/tournaments/${t.id}`,
+                            {
+                              method: "PUT",
+                              body: JSON.stringify({
+                                name: t.name,
+                                status: t.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
+                              }),
+                            },
+                            session.access_token
+                          );
+                          await loadTournaments();
+                        };
+                        if (t.status === "ACTIVE") {
+                          setConfirmState({
+                            title: "Deactivate Tournament?",
+                            message: `Deactivate tournament "${t.name}"?`,
+                            confirmLabel: "Deactivate",
+                            onConfirm: () => {
+                              setConfirmState(null);
+                              void run();
+                            },
+                          });
+                        } else {
+                          void run();
+                        }
                       }}
                     >
                       {t.status === "ACTIVE" ? "Deactivate" : "Activate"}
@@ -239,11 +261,21 @@ export function TournamentHubPage({ session, onRequireAuth }: Props) {
                       type="button"
                       className="ball-edit-btn"
                       style={{ color: "#fca5a5" }}
-                      onClick={async () => {
+                      onClick={() => {
                         if (!session) return;
-                        await apiRequest(`/tournaments/${t.id}`, { method: "DELETE" }, session.access_token);
-                        if (selectedId === t.id) setSelectedId("");
-                        await loadTournaments();
+                        setConfirmState({
+                          title: "Delete Tournament?",
+                          message: `Permanently delete tournament "${t.name}" and its teams?`,
+                          confirmLabel: "Delete",
+                          onConfirm: () => {
+                            setConfirmState(null);
+                            void (async () => {
+                              await apiRequest(`/tournaments/${t.id}`, { method: "DELETE" }, session.access_token);
+                              if (selectedId === t.id) setSelectedId("");
+                              await loadTournaments();
+                            })();
+                          },
+                        });
                       }}
                     >
                       Delete
@@ -263,14 +295,24 @@ export function TournamentHubPage({ session, onRequireAuth }: Props) {
                 <button
                   type="button"
                   style={{ background: "none", border: "none", color: "#fca5a5", cursor: "pointer", padding: 0 }}
-                  onClick={async () => {
+                  onClick={() => {
                     if (!session || !selectedId) return;
-                    await apiRequest(
-                      `/tournaments/${selectedId}/teams/${tm.id}`,
-                      { method: "DELETE" },
-                      session.access_token
-                    );
-                    await loadTeams();
+                    setConfirmState({
+                      title: "Remove Team?",
+                      message: `Remove team "${tm.name}" from this tournament?`,
+                      confirmLabel: "Remove",
+                      onConfirm: () => {
+                        setConfirmState(null);
+                        void (async () => {
+                          await apiRequest(
+                            `/tournaments/${selectedId}/teams/${tm.id}`,
+                            { method: "DELETE" },
+                            session.access_token
+                          );
+                          await loadTeams();
+                        })();
+                      },
+                    });
                   }}
                 >
                   ✕
@@ -375,6 +417,14 @@ export function TournamentHubPage({ session, onRequireAuth }: Props) {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ""}
+        message={confirmState?.message || ""}
+        confirmLabel={confirmState?.confirmLabel || "Confirm"}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </section>
   );
 }

@@ -161,7 +161,7 @@ async def provision_tenant_schema(
             f"""
             CREATE UNIQUE INDEX IF NOT EXISTS uq_active_booking_per_slot
             ON "{safe_schema}".bookings (tenant_id, slot_id)
-            WHERE status IN ('HELD', 'CONFIRMED');
+            WHERE status IN ('HELD', 'PENDING', 'CONFIRMED', 'PAYMENT_RECEIVED');
             """
         )
     )

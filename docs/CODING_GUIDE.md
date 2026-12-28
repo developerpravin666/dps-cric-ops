@@ -33,7 +33,8 @@
 - Handle free-tier cold starts gracefully (loading indicator + fallback mock preview mode if API is unreachable during local static preview).
 - Derive UI badges and formatted overs from shared helpers; never duplicate NRR or ball-by-ball math in JSX.
 - **Routing Standard (`react-router-dom`):** Every page MUST have its own dedicated URL route (`/live`, `/booking`, `/tournaments`, `/admin`, `/login`, `/register`). Never reuse a single tab/modal for authentication or major screens.
-- **List/Form UI Standard:** Every management screen MUST show the **data grid/list by default** with a top-right **`+ Add ...`** button that navigates to a dedicated `/new` form route (with a `← Back to List` button and auto-redirect back to the grid on save).
+- **List/Form UI Standard:** Every management screen (Grounds, Surfaces, Tenants, Bookings, Matches, Tournaments) MUST show the **data grid/list by default** with a top-right **`+ Add ...`** button that navigates to a dedicated `/new` or `/:id/edit` form route (with a `← Back to List` button and auto-redirect back to the grid on save).
+- **Destructive Action Confirmation Standard:** Always display the reusable `<ConfirmDialog />` modal before executing any negative action (**Delete**, **Deactivate**, **Cancel**, **Remove**). Never execute destructive actions on a single click and never use browser `window.confirm()`.
 
 ### Mandatory Form Validation Standard (Zod Only — NO Native HTML5 Validation)
 - **Always add `noValidate` to every `<form>`.**

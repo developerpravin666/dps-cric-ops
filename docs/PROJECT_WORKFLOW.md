@@ -6,9 +6,46 @@
 2. **Backend + Migration:** Implement SQLAlchemy model, Alembic migration (including RLS policies), Pydantic v2 schemas, service logic, and FastAPI route.
 3. **Tests:** Add/update `pytest` tests covering happy path, tenant isolation, concurrency/idempotency, and cricket edge cases.
 4. **Clients:** Update `apps/web` (React/Vite) and/or `apps/mobile` (Expo) against the updated contract.
-5. **Verify:** Run backend `pytest`, web `vitest` + `tsc` + `vite build`, and review diff against `.agent/rules/project-rules.md`.
+5. **Verify & Sync Docs:** Run backend `pytest`, web `vitest` + `tsc` + `vite build`, review diff against `.agent/rules/project-rules.md`, and **always update `docs/PROJECT_WORKFLOW.md` whenever functionality changes**.
 
-## 2. Branching & PR Checklist
+## 2. Current Implemented Feature Workflows
+
+### A. Multi-Tenant Schema-per-Tenant & Auth
+- **Control-plane (`public` schema only):** `tenants` (with `schema_name`), `users` (with `is_superadmin`), `tenant_memberships`, `alembic_version`.
+- **Per-ground-owner schema (`tenant_<slug>`):** `surfaces`, `grounds`, `slots`, `bookings`, `tournaments`, `teams`, `players`, `matches`, `ball_events`, `notification_logs`.
+- **Bootstrap (`apps/api/app/core/bootstrap.py`):** Auto-creates the target PostgreSQL database if missing, installs `pgcrypto` + `btree_gist`, runs `alembic upgrade head`, and idempotently seeds the default Superadmin from config (`SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, `SUPERADMIN_FULL_NAME`).
+- **Unified Auto-Detected Login (`/login` → `POST /api/v1/auth/login`):** No role selector; detects Superadmin vs Ground Owner / Scorer / Player automatically from email + password.
+- **PostgreSQL `search_path` Rule:** Always run `await session.flush(); await session.refresh(obj)` **before** `await session.commit()` because `SET LOCAL search_path` resets on commit.
+
+### B. Grounds, Surfaces & Slots Management
+- **Tenant-Managed Surfaces:** Default options seeded on every tenant schema (`turf`, `astro`, `mat`, `cement`, **`ground`**). Full Add / Edit / Active-Inactive / Delete under `/admin/surfaces` & `/admin/surfaces/new`.
+- **Grounds:** Case-insensitive duplicate name check (`409 GROUND_EXISTS`). Full list grid + Add / Edit / Active-Inactive / Delete under `/admin/grounds` & `/admin/grounds/new`.
+- **Slot Generation:** Default 2-hour slots (`06:00–22:00`) are **auto-generated automatically** when a date is selected on `/booking/new` (via `GET /bookings/public/{tenant_slug}/grounds/{ground_id}/slots?date=YYYY-MM-DD`). Manual slot generation remains available under `/admin/slots`.
+
+### C. End-to-End Ground Booking Workflow
+- **Statuses:** `HELD` / `PENDING` → `CONFIRMED` → `PAYMENT_RECEIVED` → `CANCELLED` → `REFUNDED` (plus `EXPIRED`).
+- **Negotiated Pricing:** Ground owners can edit the final `amount` (with `negotiation_note`) when creating, editing, confirming, or recording payment. `original_amount` and `discount_amount` are tracked automatically.
+- **Mandatory Booking Fields (Zod-validated):** `customer_name` (starts blank), `customer_phone` (starts blank), and `amount` (price > 0) are required on create & edit.
+- **Compact Slot Tiles:** `/booking/new` shows compact tiles with clear **`AVAILABLE`**, **`SELECTED`**, **`HELD`**, and **`BOOKED`** badges.
+- **Dedicated Web Routes:**
+  - `/booking` — List grid defaulting to **today's bookings**, filterable by **Date / All Dates**, **Status**, **Ground**, and **Search**, with inline actions (**Edit**, **Confirm**, **Mark Paid**, **Cancel**, **Refund**).
+  - `/booking/new` — Create a new booking.
+  - `/booking/:id/edit` — Edit customer details, negotiated amount, and payment metadata.
+- **Double-Booking Protection:** Partial unique index `uq_active_booking_per_slot` covers `('HELD', 'PENDING', 'CONFIRMED', 'PAYMENT_RECEIVED')` in every tenant schema.
+
+### D. Stumps-Style Live Scoring, Players & Tournaments
+- **Players & Bulk Import (`/players`, `/players/new`, `/players/:id/edit`, `/players/import`):** Add, edit, delete (with confirmation dialog), assign single or **multiple selected players** to a **Team** (`POST /api/v1/players/assign-team`), optional cricket `nickname`, filter by role (`BAT` / `BOWL` / `AR` / `WK`) or team (including **`Unassigned`**), **export Excel template (`players_import_template.xlsx`)**, and bulk import players via `.xlsx`/`.xls`/`.csv` upload or pasted lines (`POST /api/v1/players/import`). Live Scorecard automatically populates grouped Team A/B player dropdowns via `GET /scoring/public/{tenant_slug}/matches/{match_id}/players`.
+- **Matches CRUD (`/matches`, `/matches/new`, `/matches/:id/edit`):** Dedicated list grid with **Live Score**, **Edit**, and **Delete** (with confirmation dialog), plus dedicated create/edit form routes (`GET /scoring/public/{slug}/matches/{id}`, `PUT /scoring/matches/{id}`, `DELETE /scoring/matches/{id}`).
+- **Scoring (`/live`):** Event-sourced immutable `ball_events`, format presets (`T20`, `ODI`, `BOX_6`, `BOX_8`, `BOX_10`, `TEST`, `CUSTOM`), extras (`WD`, `NB` + Free Hit, `BYE`, `LB`, `PENALTY`, overthrows), all 9 dismissal types, undo, superseding edit, DLS revised target/overs, Super Over, and SSE live stream.
+- **Tournaments (`/tournaments`):** Create/activate/delete tournaments, add/remove teams, generate round-robin/knockout fixtures into `matches`, and calculate ICC all-out NRR standings.
+
+### E. Web UI Standards
+- **Grouped Collapsible Left Sidebar** (`Scoring`, `Bookings`, `Tournaments`, `Administration`) with **Light & Dark Theme** toggle (persisted in `localStorage`).
+- **List Grid by default** with **`+ Add ...`** navigating to `/new` / `/:id/edit` form routes across every module.
+- **Confirmation Dialogs (`ConfirmDialog.tsx`):** Required before every negative action (**Delete**, **Deactivate**, **Cancel**, **Remove**).
+- **Zod-Only Validation (`noValidate`)** with inline `.field-error` messages (no native HTML5 validation tooltips).
+
+## 3. Branching & PR Checklist
 
 - Branch naming: `feat/<scope>-<slug>`, `fix/<scope>-<slug>`, `docs/<slug>`, `chore/<slug>`.
 - Keep PRs small and scoped to one vertical slice.

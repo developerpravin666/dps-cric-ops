@@ -61,14 +61,38 @@ describe("Zod validation schemas", () => {
     expect(match.overs_per_innings).toBe(20);
   });
 
-  it("rejects hold booking without customer name", () => {
+  it("rejects hold booking without customer name, phone, or price", () => {
     expect(() =>
       parseOrThrow(holdBookingSchema, {
         ground_id: "g1",
         slot_id: "s1",
         idempotency_key: "idem-1234",
         customer_name: "",
+        customer_phone: "",
+        amount: 0,
       })
     ).toThrow(/Customer name/);
+
+    expect(() =>
+      parseOrThrow(holdBookingSchema, {
+        ground_id: "g1",
+        slot_id: "s1",
+        idempotency_key: "idem-1234",
+        customer_name: "Rahul",
+        customer_phone: "",
+        amount: 1000,
+      })
+    ).toThrow(/Phone number/);
+
+    expect(() =>
+      parseOrThrow(holdBookingSchema, {
+        ground_id: "g1",
+        slot_id: "s1",
+        idempotency_key: "idem-1234",
+        customer_name: "Rahul",
+        customer_phone: "9876543210",
+        amount: 0,
+      })
+    ).toThrow(/Price/);
   });
 });

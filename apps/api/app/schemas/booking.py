@@ -88,11 +88,43 @@ class HoldBookingRequest(BaseModel):
     customer_phone: str | None = Field(default=None, max_length=32)
     team_name: str | None = Field(default=None, max_length=140)
     notes: str | None = Field(default=None, max_length=500)
+    amount: float | None = Field(default=None, ge=0)
+    negotiation_note: str | None = Field(default=None, max_length=500)
+
+
+class BookingUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    customer_name: str | None = Field(default=None, max_length=160)
+    customer_phone: str | None = Field(default=None, max_length=32)
+    team_name: str | None = Field(default=None, max_length=140)
+    notes: str | None = Field(default=None, max_length=500)
+    amount: float | None = Field(default=None, ge=0)
+    negotiation_note: str | None = Field(default=None, max_length=500)
+    payment_method: str | None = Field(default=None, max_length=32)
+    payment_ref: str | None = Field(default=None, max_length=120)
 
 
 class ConfirmBookingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    amount: float | None = Field(default=None, ge=0)
+    negotiation_note: str | None = Field(default=None, max_length=500)
+    payment_method: str | None = Field(default=None, max_length=32)
     payment_ref: str | None = Field(default=None, max_length=120)
+
+
+class PaymentReceivedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_method: str = Field(default="UPI", min_length=2, max_length=32)
+    payment_ref: str | None = Field(default=None, max_length=120)
+    amount: float | None = Field(default=None, ge=0)
+    negotiation_note: str | None = Field(default=None, max_length=500)
+
+
+class RefundBookingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    refund_amount: float = Field(ge=0)
+    refund_ref: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class BookingOut(BaseModel):
@@ -100,19 +132,30 @@ class BookingOut(BaseModel):
     id: str
     tenant_id: str
     ground_id: str
+    ground_name: str | None = None
     slot_id: str
+    slot_start_time: datetime | None = None
+    slot_end_time: datetime | None = None
     booked_by_user_id: str
     status: str
     amount: float
+    original_amount: float | None = None
+    discount_amount: float = 0
     currency: str
     booking_code: str | None = None
     customer_name: str | None = None
     customer_phone: str | None = None
     team_name: str | None = None
     notes: str | None = None
+    negotiation_note: str | None = None
     payment_ref: str | None = None
+    payment_method: str | None = None
+    payment_received_at: datetime | None = None
     hold_expires_at: datetime | None = None
     confirmed_at: datetime | None = None
     cancelled_at: datetime | None = None
     refund_status: str | None = None
+    refund_amount: float | None = None
+    refund_ref: str | None = None
+    refunded_at: datetime | None = None
     idempotency_key: str

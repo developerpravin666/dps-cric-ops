@@ -39,6 +39,7 @@ class Player(Base, TenantScopedMixin, TimestampMixin):
         String(36), ForeignKey("teams.id", ondelete="SET NULL"), index=True, nullable=True
     )
     full_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    nickname: Mapped[str | None] = mapped_column(String(80), nullable=True)
     jersey_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     role: Mapped[str] = mapped_column(String(32), default="all_rounder", nullable=False)
 

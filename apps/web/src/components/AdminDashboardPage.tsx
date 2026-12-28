@@ -8,6 +8,7 @@ import {
   generateSlotsSchema,
   validateForm,
 } from "../lib/schemas";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface Overview {
   grounds_count: number;
@@ -114,6 +115,14 @@ export function AdminDashboardPage({
   const [sCode, setSCode] = useState("");
   const [sLabel, setSLabel] = useState("");
   const [editingSurfaceId, setEditingSurfaceId] = useState<string | null>(null);
+
+  // Generic confirmation dialog for destructive/negative actions
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!session || !isAdmin) return;
@@ -549,7 +558,19 @@ export function AdminDashboardPage({
                       <button
                         type="button"
                         className="ball-edit-btn"
-                        onClick={() => void handleToggleTenant(t)}
+                        onClick={() =>
+                          t.is_active
+                            ? setConfirmState({
+                                title: "Deactivate Tenant?",
+                                message: `Deactivate "${t.name}" (${t.schema_name})? Its users will not be able to log in until reactivated.`,
+                                confirmLabel: "Deactivate",
+                                onConfirm: () => {
+                                  setConfirmState(null);
+                                  void handleToggleTenant(t);
+                                },
+                              })
+                            : void handleToggleTenant(t)
+                        }
                       >
                         {t.is_active ? "Deactivate" : "Activate"}
                       </button>
@@ -749,7 +770,19 @@ export function AdminDashboardPage({
                         <button
                           type="button"
                           className="ball-edit-btn"
-                          onClick={() => void handleToggleGround(g)}
+                          onClick={() =>
+                            g.is_published
+                              ? setConfirmState({
+                                  title: "Deactivate Ground?",
+                                  message: `Deactivate "${g.name}"? It will be hidden from public booking until reactivated.`,
+                                  confirmLabel: "Deactivate",
+                                  onConfirm: () => {
+                                    setConfirmState(null);
+                                    void handleToggleGround(g);
+                                  },
+                                })
+                              : void handleToggleGround(g)
+                          }
                         >
                           {g.is_published ? "Deactivate" : "Activate"}
                         </button>
@@ -757,7 +790,17 @@ export function AdminDashboardPage({
                           type="button"
                           className="ball-edit-btn"
                           style={{ color: "#fca5a5" }}
-                          onClick={() => void handleDeleteGround(g)}
+                          onClick={() =>
+                            setConfirmState({
+                              title: "Delete Ground?",
+                              message: `Delete "${g.name}"? If bookings exist, it will be marked INACTIVE instead.`,
+                              confirmLabel: "Delete",
+                              onConfirm: () => {
+                                setConfirmState(null);
+                                void handleDeleteGround(g);
+                              },
+                            })
+                          }
                         >
                           Delete
                         </button>
@@ -913,7 +956,19 @@ export function AdminDashboardPage({
                     <button
                       type="button"
                       className="ball-edit-btn"
-                      onClick={() => void handleToggleSurface(s)}
+                      onClick={() =>
+                        s.is_active
+                          ? setConfirmState({
+                              title: "Deactivate Surface?",
+                              message: `Deactivate surface "${s.label}" (${s.code})?`,
+                              confirmLabel: "Deactivate",
+                              onConfirm: () => {
+                                setConfirmState(null);
+                                void handleToggleSurface(s);
+                              },
+                            })
+                          : void handleToggleSurface(s)
+                      }
                     >
                       {s.is_active ? "Deactivate" : "Activate"}
                     </button>
@@ -921,7 +976,17 @@ export function AdminDashboardPage({
                       type="button"
                       className="ball-edit-btn"
                       style={{ color: "#fca5a5" }}
-                      onClick={() => void handleDeleteSurface(s)}
+                      onClick={() =>
+                        setConfirmState({
+                          title: "Delete Surface?",
+                          message: `Permanently delete surface "${s.label}" (${s.code})?`,
+                          confirmLabel: "Delete",
+                          onConfirm: () => {
+                            setConfirmState(null);
+                            void handleDeleteSurface(s);
+                          },
+                        })
+                      }
                     >
                       Delete
                     </button>
@@ -966,6 +1031,14 @@ export function AdminDashboardPage({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ""}
+        message={confirmState?.message || ""}
+        confirmLabel={confirmState?.confirmLabel || "Confirm"}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </section>
   );
 }

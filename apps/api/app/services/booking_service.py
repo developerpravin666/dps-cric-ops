@@ -13,11 +13,27 @@ from app.models.booking import Booking, Slot
 from app.services.fcm_service import send_fcm_push
 from app.services.whatsapp_service import send_whatsapp_template
 
+ACTIVE_BOOKING_STATUSES = ["HELD", "PENDING", "CONFIRMED", "PAYMENT_RECEIVED"]
+
 
 def _generate_booking_code() -> str:
     year = datetime.now(timezone.utc).year
     suffix = secrets.token_hex(2).upper()
     return f"DPS-{year}-{suffix}"
+
+
+def _apply_negotiated_amount(
+    booking: Booking,
+    new_amount: float | None,
+    negotiation_note: str | None = None,
+) -> None:
+    if new_amount is not None:
+        base = float(booking.original_amount) if booking.original_amount is not None else float(booking.amount)
+        booking.original_amount = base
+        booking.amount = float(new_amount)
+        booking.discount_amount = round(max(0.0, base - float(new_amount)), 2)
+    if negotiation_note is not None:
+        booking.negotiation_note = negotiation_note.strip() or None
 
 
 async def expire_stale_holds(session: AsyncSession, tenant_id: str, slot_id: str | None = None) -> None:
@@ -49,8 +65,10 @@ async def hold_slot(
     customer_phone: str | None = None,
     team_name: str | None = None,
     notes: str | None = None,
+    amount: float | None = None,
+    negotiation_note: str | None = None,
 ) -> Booking:
-    """Atomically hold a slot using lock + idempotency + active-booking check."""
+    """Atomically hold/create a pending booking using lock + idempotency + active-booking check."""
     existing_idem = await session.execute(
         select(Booking).where(
             and_(Booking.tenant_id == tenant_id, Booking.idempotency_key == idempotency_key)
@@ -82,14 +100,18 @@ async def hold_slot(
                 and_(
                     Booking.tenant_id == tenant_id,
                     Booking.slot_id == slot_id,
-                    Booking.status.in_(["HELD", "CONFIRMED"]),
+                    Booking.status.in_(ACTIVE_BOOKING_STATUSES),
                 )
             )
         )
         active = active_res.scalar_one_or_none()
         if active is not None:
-            code = "SLOT_ALREADY_BOOKED" if active.status == "CONFIRMED" else "SLOT_ALREADY_HELD"
+            code = "SLOT_ALREADY_BOOKED" if active.status in ("CONFIRMED", "PAYMENT_RECEIVED") else "SLOT_ALREADY_HELD"
             raise AppError(code, f"Slot is already {active.status.lower()}.", status_code=409)
+
+        base_price = float(slot.price)
+        final_amount = float(amount) if amount is not None else base_price
+        discount = round(max(0.0, base_price - final_amount), 2)
 
         ttl = get_settings().booking_hold_ttl_minutes
         booking = Booking(
@@ -98,13 +120,16 @@ async def hold_slot(
             slot_id=slot_id,
             booked_by_user_id=user_id,
             status="HELD",
-            amount=float(slot.price),
+            amount=final_amount,
+            original_amount=base_price,
+            discount_amount=discount,
             currency="INR",
             booking_code=_generate_booking_code(),
             customer_name=customer_name,
             customer_phone=customer_phone,
             team_name=team_name,
             notes=notes,
+            negotiation_note=negotiation_note,
             hold_expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl),
             idempotency_key=idempotency_key,
         )
@@ -117,11 +142,19 @@ async def hold_slot(
         await cache.release_lock(lock_key)
 
 
-async def confirm_booking(
+async def update_booking(
     session: AsyncSession,
     tenant_id: str,
     booking_id: str,
+    customer_name: str | None = None,
+    customer_phone: str | None = None,
+    team_name: str | None = None,
+    notes: str | None = None,
+    amount: float | None = None,
+    negotiation_note: str | None = None,
+    payment_method: str | None = None,
     payment_ref: str | None = None,
+    allow_amount_edit: bool = True,
 ) -> Booking:
     res = await session.execute(
         select(Booking).where(and_(Booking.tenant_id == tenant_id, Booking.id == booking_id))
@@ -129,9 +162,52 @@ async def confirm_booking(
     booking = res.scalar_one_or_none()
     if booking is None:
         raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
-    if booking.status == "CONFIRMED":
+
+    if customer_name is not None:
+        booking.customer_name = customer_name.strip() or None
+    if customer_phone is not None:
+        booking.customer_phone = customer_phone.strip() or None
+    if team_name is not None:
+        booking.team_name = team_name.strip() or None
+    if notes is not None:
+        booking.notes = notes.strip() or None
+    if payment_method is not None:
+        booking.payment_method = payment_method.strip() or None
+    if payment_ref is not None:
+        booking.payment_ref = payment_ref.strip() or None
+    if allow_amount_edit:
+        _apply_negotiated_amount(booking, amount, negotiation_note)
+
+    await session.flush()
+    await session.refresh(booking)
+    await session.commit()
+    return booking
+
+
+async def confirm_booking(
+    session: AsyncSession,
+    tenant_id: str,
+    booking_id: str,
+    payment_ref: str | None = None,
+    amount: float | None = None,
+    negotiation_note: str | None = None,
+    payment_method: str | None = None,
+    allow_amount_edit: bool = True,
+) -> Booking:
+    res = await session.execute(
+        select(Booking).where(and_(Booking.tenant_id == tenant_id, Booking.id == booking_id))
+    )
+    booking = res.scalar_one_or_none()
+    if booking is None:
+        raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
+    if booking.status in ("CONFIRMED", "PAYMENT_RECEIVED"):
+        if allow_amount_edit and (amount is not None or negotiation_note is not None):
+            _apply_negotiated_amount(booking, amount, negotiation_note)
+            await session.flush()
+            await session.refresh(booking)
+            await session.commit()
         return booking
-    if booking.status != "HELD":
+    if booking.status not in ("HELD", "PENDING"):
         raise AppError(
             "INVALID_BOOKING_TRANSITION",
             f"Cannot confirm booking in status {booking.status}.",
@@ -139,7 +215,7 @@ async def confirm_booking(
         )
 
     now = datetime.now(timezone.utc)
-    if booking.hold_expires_at:
+    if booking.status == "HELD" and booking.hold_expires_at:
         exp = booking.hold_expires_at
         if exp.tzinfo is None:
             exp = exp.replace(tzinfo=timezone.utc)
@@ -148,13 +224,18 @@ async def confirm_booking(
             await session.commit()
             raise AppError("INVALID_BOOKING_TRANSITION", "Booking hold has expired.", status_code=409)
 
+    if allow_amount_edit:
+        _apply_negotiated_amount(booking, amount, negotiation_note)
+    if payment_method:
+        booking.payment_method = payment_method.strip()
+
     booking.status = "CONFIRMED"
     booking.confirmed_at = now
-    booking.payment_ref = payment_ref or f"PAY-{secrets.token_hex(3).upper()}"
+    if payment_ref:
+        booking.payment_ref = payment_ref.strip()
     if not booking.booking_code:
         booking.booking_code = _generate_booking_code()
 
-    # Record confirmation notifications (dry-run safe when credentials are unset)
     await send_whatsapp_template(
         session,
         tenant_id,
@@ -167,8 +248,45 @@ async def confirm_booking(
         tenant_id,
         None,
         "Booking Confirmed",
-        f"Slot booking {booking.booking_code} is confirmed.",
+        f"Slot booking {booking.booking_code} is confirmed (INR {booking.amount}).",
     )
+
+    await session.flush()
+    await session.refresh(booking)
+    await session.commit()
+    return booking
+
+
+async def mark_payment_received(
+    session: AsyncSession,
+    tenant_id: str,
+    booking_id: str,
+    payment_method: str,
+    payment_ref: str | None = None,
+    amount: float | None = None,
+    negotiation_note: str | None = None,
+) -> Booking:
+    res = await session.execute(
+        select(Booking).where(and_(Booking.tenant_id == tenant_id, Booking.id == booking_id))
+    )
+    booking = res.scalar_one_or_none()
+    if booking is None:
+        raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
+    if booking.status not in ("HELD", "PENDING", "CONFIRMED", "PAYMENT_RECEIVED"):
+        raise AppError(
+            "INVALID_BOOKING_TRANSITION",
+            f"Cannot record payment in status {booking.status}.",
+            status_code=409,
+        )
+
+    _apply_negotiated_amount(booking, amount, negotiation_note)
+    now = datetime.now(timezone.utc)
+    if booking.confirmed_at is None:
+        booking.confirmed_at = now
+    booking.status = "PAYMENT_RECEIVED"
+    booking.payment_method = payment_method.strip().upper()
+    booking.payment_ref = (payment_ref or "").strip() or f"PAY-{secrets.token_hex(3).upper()}"
+    booking.payment_received_at = now
 
     await session.flush()
     await session.refresh(booking)
@@ -185,17 +303,56 @@ async def cancel_booking(session: AsyncSession, tenant_id: str, booking_id: str)
         raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
     if booking.status == "CANCELLED":
         return booking
-    if booking.status not in ("HELD", "CONFIRMED"):
+    if booking.status not in ("HELD", "PENDING", "CONFIRMED", "PAYMENT_RECEIVED"):
         raise AppError(
             "INVALID_BOOKING_TRANSITION",
             f"Cannot cancel booking in status {booking.status}.",
             status_code=409,
         )
 
+    was_paid = booking.status == "PAYMENT_RECEIVED"
     was_confirmed = booking.status == "CONFIRMED"
     booking.status = "CANCELLED"
     booking.cancelled_at = datetime.now(timezone.utc)
-    booking.refund_status = "PENDING_REFUND_HOOK" if was_confirmed else "NOT_APPLICABLE"
+    booking.refund_status = (
+        "PENDING_REFUND_HOOK" if (was_paid or was_confirmed) else "NOT_APPLICABLE"
+    )
+    await session.flush()
+    await session.refresh(booking)
+    await session.commit()
+    return booking
+
+
+async def refund_booking(
+    session: AsyncSession,
+    tenant_id: str,
+    booking_id: str,
+    refund_amount: float,
+    refund_ref: str | None = None,
+    notes: str | None = None,
+) -> Booking:
+    res = await session.execute(
+        select(Booking).where(and_(Booking.tenant_id == tenant_id, Booking.id == booking_id))
+    )
+    booking = res.scalar_one_or_none()
+    if booking is None:
+        raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
+    if booking.status not in ("CANCELLED", "PAYMENT_RECEIVED", "CONFIRMED"):
+        raise AppError(
+            "INVALID_BOOKING_TRANSITION",
+            f"Cannot refund booking in status {booking.status}.",
+            status_code=409,
+        )
+
+    now = datetime.now(timezone.utc)
+    booking.status = "REFUNDED"
+    booking.refund_status = "REFUNDED"
+    booking.refund_amount = float(refund_amount)
+    booking.refund_ref = (refund_ref or "").strip() or f"REF-{secrets.token_hex(3).upper()}"
+    booking.refunded_at = now
+    if notes:
+        booking.notes = notes.strip()
+
     await session.flush()
     await session.refresh(booking)
     await session.commit()

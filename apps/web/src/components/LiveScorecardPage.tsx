@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   apiRequest,
   DEFAULT_TENANT_SLUG,
@@ -163,13 +164,17 @@ interface Props {
 }
 
 export function LiveScorecardPage({ session, onRequireAuth }: Props) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const tenantSlug = session?.tenant_slug || DEFAULT_TENANT_SLUG;
   const canScore = Boolean(
     session && ["platform_admin", "tenant_owner", "tenant_admin", "scorer", "umpire"].includes(session.role)
   );
 
   const [matches, setMatches] = useState<MatchSummary[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>("");
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(
+    () => searchParams.get("match") || ""
+  );
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [eventLog, setEventLog] = useState<BallEventRecord[]>([]);
   const [subTab, setSubTab] = useState<"live" | "scorecard" | "log">("live");
@@ -180,6 +185,14 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [striker, setStriker] = useState("R. Sharma");
   const [nonStriker, setNonStriker] = useState("V. Iyer");
   const [bowler, setBowler] = useState("M. Siraj");
+  const [roster, setRoster] = useState<{ id: string; full_name: string; role: string }[]>([]);
+  const [matchTeams, setMatchTeams] = useState<{
+    team_a_name: string;
+    team_b_name: string;
+    team_a_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+    team_b_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+    all_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+  } | null>(null);
   const [inningsNum, setInningsNum] = useState(1);
   const [allowOverride, setAllowOverride] = useState(false);
 
@@ -261,6 +274,31 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   useEffect(() => {
     void loadMatches();
   }, [loadMatches]);
+
+  useEffect(() => {
+    if (!selectedMatchId) return;
+    apiRequest<{
+      team_a_name: string;
+      team_b_name: string;
+      team_a_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+      team_b_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+      all_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+    }>(`/scoring/public/${tenantSlug}/matches/${selectedMatchId}/players`)
+      .then((data) => {
+        setMatchTeams(data);
+        setRoster(data.all_players);
+      })
+      .catch(() => {});
+  }, [selectedMatchId, tenantSlug]);
+
+  useEffect(() => {
+    if (!session) return;
+    apiRequest<{ id: string; full_name: string; role: string }[]>("/players", {}, session.access_token)
+      .then((list) => setRoster(list))
+      .catch(() => {
+        // non-fatal: scorer can still type guest names
+      });
+  }, [session]);
 
   useEffect(() => {
     if (!selectedMatchId) return;
@@ -426,8 +464,15 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
           </button>
           <button
             type="button"
+            className="tab-btn"
+            onClick={() => navigate("/matches")}
+          >
+            All Matches
+          </button>
+          <button
+            type="button"
             className="pad-btn primary"
-            onClick={() => (session ? setNewMatchOpen(true) : onRequireAuth())}
+            onClick={() => (session ? navigate("/matches/new") : onRequireAuth())}
           >
             + New Match
           </button>
@@ -540,17 +585,112 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               </span>
             </div>
             <div className="grid-4">
+              <datalist id="players-roster">
+                {matchTeams?.team_a_players.map((p) => (
+                  <option key={p.id} value={p.full_name} />
+                ))}
+                {matchTeams?.team_b_players.map((p) => (
+                  <option key={p.id} value={p.full_name} />
+                ))}
+                {roster.map((p) => (
+                  <option key={`all-${p.id}`} value={p.full_name} />
+                ))}
+              </datalist>
               <label className="field">
                 <span>Striker (*)</span>
-                <input value={striker} onChange={(e) => setStriker(e.target.value)} />
+                {matchTeams && (matchTeams.team_a_players.length > 0 || matchTeams.team_b_players.length > 0) ? (
+                  <select value={striker} onChange={(e) => setStriker(e.target.value)}>
+                    <option value="">Select Striker</option>
+                    {matchTeams.team_a_players.length > 0 && (
+                      <optgroup label={matchTeams.team_a_name}>
+                        {matchTeams.team_a_players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {matchTeams.team_b_players.length > 0 && (
+                      <optgroup label={matchTeams.team_b_name}>
+                        {matchTeams.team_b_players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    list="players-roster"
+                    value={striker}
+                    onChange={(e) => setStriker(e.target.value)}
+                  />
+                )}
               </label>
               <label className="field">
                 <span>Non-Striker</span>
-                <input value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} />
+                {matchTeams && (matchTeams.team_a_players.length > 0 || matchTeams.team_b_players.length > 0) ? (
+                  <select value={nonStriker} onChange={(e) => setNonStriker(e.target.value)}>
+                    <option value="">Select Non-Striker</option>
+                    {matchTeams.team_a_players.length > 0 && (
+                      <optgroup label={matchTeams.team_a_name}>
+                        {matchTeams.team_a_players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {matchTeams.team_b_players.length > 0 && (
+                      <optgroup label={matchTeams.team_b_name}>
+                        {matchTeams.team_b_players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    list="players-roster"
+                    value={nonStriker}
+                    onChange={(e) => setNonStriker(e.target.value)}
+                  />
+                )}
               </label>
               <label className="field">
                 <span>Active Bowler</span>
-                <input value={bowler} onChange={(e) => setBowler(e.target.value)} />
+                {matchTeams && (matchTeams.team_a_players.length > 0 || matchTeams.team_b_players.length > 0) ? (
+                  <select value={bowler} onChange={(e) => setBowler(e.target.value)}>
+                    <option value="">Select Bowler</option>
+                    {matchTeams.team_b_players.length > 0 && (
+                      <optgroup label={matchTeams.team_b_name}>
+                        {matchTeams.team_b_players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {matchTeams.team_a_players.length > 0 && (
+                      <optgroup label={matchTeams.team_a_name}>
+                        {matchTeams.team_a_players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    list="players-roster"
+                    value={bowler}
+                    onChange={(e) => setBowler(e.target.value)}
+                  />
+                )}
               </label>
               <label className="field">
                 <span>Innings</span>
