@@ -92,14 +92,24 @@ def _badge_for_delivery(
     overthrow_runs: int,
     is_wicket: bool,
     dismissal_type: str | None,
+    wide_penalty_runs: int = 1,
 ) -> tuple[str, str]:
     total_bat = runs_off_bat + overthrow_runs
     if is_wicket and dismissal_type != "RETIRED_HURT":
+        if extra_type == "WIDE":
+            return ("W+Wd", "wicket")
+        if extra_type == "NO_BALL":
+            return ("W+Nb", "wicket")
         return ("W", "wicket")
     if extra_type == "WIDE":
-        return (f"{1 + extra_runs}Wd" if extra_runs else "Wd", "extra")
+        total_wd = wide_penalty_runs + extra_runs
+        if wide_penalty_runs == 0 and extra_runs == 0:
+            return ("0Wd", "extra")
+        return (f"{total_wd}Wd" if extra_runs else "Wd", "extra")
     if extra_type == "NO_BALL":
         add = runs_off_bat + extra_runs + overthrow_runs
+        if total_bat == 0 and extra_runs == 0 and wide_penalty_runs == -1:
+            return ("0Nb", "extra")
         return (f"{add}Nb" if add else "Nb", "extra")
     if extra_type == "BYE":
         return (f"{extra_runs}B", "extra")
@@ -298,23 +308,55 @@ def compute_match_snapshot(
         dismissed_batter_id = ev.get("dismissed_batter_id") or striker_id
         next_batter_id = ev.get("next_batter_id")
 
+        # Free Hit dismissal protection (MCC Law 21.19)
+        if (
+            is_wicket
+            and dismissal_type
+            and inn.is_free_hit
+            and dismissal_type in BOWLER_CREDITED_DISMISSALS
+        ):
+            raise AppError(
+                code="FREE_HIT_DISMISSAL_NOT_ALLOWED",
+                message=f"Batter cannot be out {dismissal_type.replace('_', ' ').title()} on a Free Hit (only Run Out / Obstructing Field).",
+                status_code=400,
+            )
+
+        # No Ball dismissal guard (cannot be Bowled, Caught, LBW, Stumped, or Hit Wicket off a No Ball)
+        if (
+            is_wicket
+            and dismissal_type
+            and extra_type == "NO_BALL"
+            and dismissal_type in BOWLER_CREDITED_DISMISSALS
+        ):
+            raise AppError(
+                code="NO_BALL_DISMISSAL_NOT_ALLOWED",
+                message=f"Batter cannot be out {dismissal_type.replace('_', ' ').title()} off a No Ball.",
+                status_code=400,
+            )
+
         is_legal = extra_type not in ("WIDE", "NO_BALL", "PENALTY")
         total_delivery_runs = 0
         bowler_charged_runs = 0
         physical_runs_for_swap = 0
 
+        is_zero_run_extra = ev.get("commentary") == "ZERO_RUN"
+        eff_wd_penalty = 0 if is_zero_run_extra else wide_penalty_runs
+        eff_nb_penalty = 0 if is_zero_run_extra else no_ball_penalty_runs
+
         if extra_type == "WIDE":
-            wide_total = wide_penalty_runs + extra_runs + overthrow_runs
+            wide_total = eff_wd_penalty + extra_runs + overthrow_runs
             total_delivery_runs = wide_total
             bowler_charged_runs = wide_total
             inn.wides += wide_total
             bowler.wides += 1
             physical_runs_for_swap = extra_runs + overthrow_runs
         elif extra_type == "NO_BALL":
-            nb_total = no_ball_penalty_runs + runs_off_bat + extra_runs + overthrow_runs
+            nb_total = eff_nb_penalty + runs_off_bat + extra_runs + overthrow_runs
             total_delivery_runs = nb_total
-            bowler_charged_runs = no_ball_penalty_runs + runs_off_bat + overthrow_runs
-            inn.no_balls += no_ball_penalty_runs + extra_runs
+            bowler_charged_runs = eff_nb_penalty + runs_off_bat + overthrow_runs
+            inn.no_balls += eff_nb_penalty
+            if extra_runs > 0:
+                inn.byes += extra_runs
             bowler.no_balls += 1
             batter.runs += runs_off_bat + overthrow_runs
             batter.balls += 1
@@ -368,7 +410,13 @@ def compute_match_snapshot(
             inn.is_free_hit = False
 
         badge_label, badge_kind = _badge_for_delivery(
-            runs_off_bat, extra_type, extra_runs, overthrow_runs, is_wicket, dismissal_type
+            runs_off_bat,
+            extra_type,
+            extra_runs,
+            overthrow_runs,
+            is_wicket,
+            dismissal_type,
+            wide_penalty_runs=(-1 if extra_type == "NO_BALL" and eff_nb_penalty == 0 else eff_wd_penalty),
         )
         inn.current_over_balls.append(
             {
@@ -390,7 +438,10 @@ def compute_match_snapshot(
                 d_batter.is_out = True
                 fielder_id = ev.get("fielder_id")
                 if dismissal_type == "CAUGHT" and fielder_id:
-                    d_batter.dismissal_text = f"c {fielder_id} b {bowler_id}"
+                    if fielder_id == bowler_id:
+                        d_batter.dismissal_text = f"c & b {bowler_id}"
+                    else:
+                        d_batter.dismissal_text = f"c {fielder_id} b {bowler_id}"
                 elif dismissal_type == "RUN_OUT" and fielder_id:
                     d_batter.dismissal_text = f"run out ({fielder_id})"
                 elif dismissal_type == "STUMPED" and fielder_id:
@@ -453,10 +504,14 @@ def compute_match_snapshot(
 
         if inn.target is not None and inn.runs >= inn.target:
             inn.is_complete = True
+            inn.needs_next_batter = False
+            inn.needs_next_bowler = False
             match_status = "COMPLETED"
             wkts_left = (inn.players_per_side - 1) - inn.wickets
             result_text = f"Won by {wkts_left} wickets"
         elif inn.is_complete and inn.target is not None:
+            inn.needs_next_batter = False
+            inn.needs_next_bowler = False
             match_status = "COMPLETED"
             margin = (inn.target - 1) - inn.runs
             if margin == 0:

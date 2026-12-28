@@ -184,9 +184,9 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Active crease inputs (editable anytime like Stumps)
-  const [striker, setStriker] = useState("R. Sharma");
-  const [nonStriker, setNonStriker] = useState("V. Iyer");
-  const [bowler, setBowler] = useState("M. Siraj");
+  const [striker, setStriker] = useState("");
+  const [nonStriker, setNonStriker] = useState("");
+  const [bowler, setBowler] = useState("");
   const [roster, setRoster] = useState<{ id: string; full_name: string; role: string }[]>([]);
   const [matchTeams, setMatchTeams] = useState<{
     team_a_id: string;
@@ -227,6 +227,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [dlsOvers, setDlsOvers] = useState("");
   const [editingBall, setEditingBall] = useState<BallEventRecord | null>(null);
   const [endInningsConfirmOpen, setEndInningsConfirmOpen] = useState(false);
+  const [matchCompleteModalOpen, setMatchCompleteModalOpen] = useState(false);
   const [editRuns, setEditRuns] = useState(0);
   const [editExtra, setEditExtra] = useState("NONE");
   const [editExtraRuns, setEditExtraRuns] = useState(0);
@@ -279,11 +280,20 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
         setSnapshot(snap);
         setEventLog(events);
         syncCreaseFromSnapshot(snap);
+        if (snap.event_count === 0 && canScore && snap.status !== "COMPLETED") {
+          setStriker("");
+          setNonStriker("");
+          setBowler("");
+          setInn2Striker("");
+          setInn2NonStriker("");
+          setInn2Bowler("");
+          setInningsBreakModalOpen(true);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "Could not load match snapshot");
       }
     },
-    [tenantSlug, syncCreaseFromSnapshot]
+    [tenantSlug, syncCreaseFromSnapshot, canScore]
   );
 
   useEffect(() => {
@@ -337,6 +347,22 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
     if (!selectedMatchId) return;
     setErrorMsg(null);
     setStatusMsg(null);
+    const evType = String(payload.event_type || "DELIVERY");
+    if (evType === "DELIVERY") {
+      const s = striker.trim();
+      const ns = nonStriker.trim();
+      const bw = bowler.trim();
+      if (!s || !ns || !bw) {
+        setShowCreaseEditor(true);
+        setErrorMsg("Select Striker, Non-Striker, and Active Bowler before scoring.");
+        return;
+      }
+      if (s === ns) {
+        setShowCreaseEditor(true);
+        setErrorMsg("Striker and Non-Striker cannot be the same player.");
+        return;
+      }
+    }
     try {
       const validated = parseOrThrow(ballEventSchema, {
         client_event_id: uid(),
@@ -358,11 +384,20 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
       setSnapshot(res.snapshot);
       syncCreaseFromSnapshot(res.snapshot);
       setAllowOverride(false);
-      // Stumps-style upfront prompts: innings break -> start 2nd innings, new batter after wicket, next bowler after over
+      // Stumps-style upfront prompts: match completed, innings break -> start 2nd innings, new batter after wicket, next bowler after over
       const updatedInn =
         res.snapshot.innings.find((i) => i.innings_number === res.snapshot.current_innings) ||
         res.snapshot.innings[0];
-      if (res.snapshot.status === "INNINGS_BREAK" && updatedInn && updatedInn.legal_balls === 0) {
+      if (res.snapshot.status === "COMPLETED") {
+        setNextBatterModalOpen(false);
+        setNextBowlerModalOpen(false);
+        setInningsBreakModalOpen(false);
+        setMatchCompleteModalOpen(true);
+      } else if (
+        res.snapshot.status === "INNINGS_BREAK" &&
+        updatedInn &&
+        updatedInn.legal_balls === 0
+      ) {
         setInn2Striker("");
         setInn2NonStriker("");
         setInn2Bowler("");
@@ -1037,6 +1072,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 onClick={() => {
                   if (!canScore) return onRequireAuth();
                   setDismissedEnd("striker");
+                  setDismissalType(currentInn.is_free_hit ? "RUN_OUT" : "CAUGHT");
                   setWicketRuns(0);
                   setFielderName("");
                   setFielderError(null);
@@ -1384,23 +1420,43 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
         </div>
       )}
 
-      {/* EXTRA MODAL — One-Tap Tiles for WD, NB, BYE, LB */}
+      {/* EXTRA MODAL — One-Tap Tiles for WD, NB, BYE, LB (includes 0-run WD & NB options) */}
       {extraModal && (
         <div className="modal-backdrop" onClick={() => setExtraModal(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h3>Record {extraModal.replace("_", " ")}</h3>
             <div className="form-grid">
               <p style={{ color: "var(--muted)", fontSize: "0.86rem", margin: 0 }}>
-                {extraModal === "WIDE" &&
-                  "Tap a tile to record Wide runs immediately (includes +1 penalty):"}
+                {extraModal === "WIDE" && "Tap a tile to record Wide runs immediately:"}
                 {extraModal === "NO_BALL" &&
-                  "Tap a tile to record No Ball + bat runs immediately (includes +1 penalty & Free Hit):"}
+                  "Tap a tile to record No Ball runs immediately (triggers Free Hit):"}
                 {extraModal === "BYE" && "Tap a tile to record Bye runs immediately:"}
                 {extraModal === "LEG_BYE" && "Tap a tile to record Leg Bye runs immediately:"}
               </p>
 
               {extraModal === "WIDE" && (
                 <div className="extra-tiles-grid">
+                  <button
+                    type="button"
+                    className="extra-tile-btn"
+                    onClick={() => {
+                      void sendEvent(
+                        {
+                          event_type: "DELIVERY",
+                          extra_type: "WIDE",
+                          runs_off_bat: 0,
+                          extra_runs: 0,
+                          overthrow_runs: 0,
+                          commentary: "ZERO_RUN",
+                        },
+                        "Wide (0 runs) recorded."
+                      );
+                      setExtraModal(null);
+                    }}
+                  >
+                    <span className="extra-tile-title">WD (0)</span>
+                    <span className="extra-tile-sub">0 runs</span>
+                  </button>
                   {[0, 1, 2, 3, 4, 5].map((extra) => (
                     <button
                       key={extra}
@@ -1423,7 +1479,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       }}
                     >
                       <span className="extra-tile-title">
-                        {extra === 0 ? "WD" : `WD + ${extra}`}
+                        {extra === 0 ? "WD (1)" : `WD + ${extra}`}
                       </span>
                       <span className="extra-tile-sub">
                         {1 + extra} {1 + extra === 1 ? "run" : "runs"}
@@ -1435,6 +1491,27 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
 
               {extraModal === "NO_BALL" && (
                 <div className="extra-tiles-grid">
+                  <button
+                    type="button"
+                    className="extra-tile-btn"
+                    onClick={() => {
+                      void sendEvent(
+                        {
+                          event_type: "DELIVERY",
+                          extra_type: "NO_BALL",
+                          runs_off_bat: 0,
+                          extra_runs: 0,
+                          overthrow_runs: 0,
+                          commentary: "ZERO_RUN",
+                        },
+                        "No Ball (0 runs) recorded."
+                      );
+                      setExtraModal(null);
+                    }}
+                  >
+                    <span className="extra-tile-title">NB (0)</span>
+                    <span className="extra-tile-sub">0 runs</span>
+                  </button>
                   {[0, 1, 2, 3, 4, 6].map((bat) => (
                     <button
                       key={bat}
@@ -1457,7 +1534,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       }}
                     >
                       <span className="extra-tile-title">
-                        {bat === 0 ? "NB" : `NB + ${bat}`}
+                        {bat === 0 ? "NB (1)" : `NB + ${bat}`}
                       </span>
                       <span className="extra-tile-sub">
                         {1 + bat} {1 + bat === 1 ? "run" : "runs"}
@@ -1538,14 +1615,26 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               <span className="role-pill">Step 1 of 2</span>
             </div>
             <div className="form-grid">
+              {currentInn?.is_free_hit && (
+                <div className="alert warn" style={{ margin: 0 }}>
+                  <strong>🔥 Free Hit:</strong> Only <strong>Run Out</strong>,{" "}
+                  <strong>Obstructing Field</strong>, or <strong>Retired</strong> are allowed.
+                </div>
+              )}
               <div className="field">
                 <span>Dismissal Type</span>
                 <div className="wicket-keypad-grid">
-                  {DISMISSAL_OPTIONS.map((d) => (
+                  {DISMISSAL_OPTIONS.map((d) => {
+                    const blockedByFreeHit =
+                      Boolean(currentInn?.is_free_hit) &&
+                      ["BOWLED", "CAUGHT", "LBW", "STUMPED", "HIT_WICKET"].includes(d.key);
+                    return (
                     <button
                       key={d.key}
                       type="button"
+                      disabled={blockedByFreeHit}
                       className={`wicket-tile ${dismissalType === d.key ? "active" : ""}`}
+                      style={blockedByFreeHit ? { opacity: 0.35, cursor: "not-allowed" } : undefined}
                       onClick={() => {
                         setDismissalType(d.key);
                         setFielderError(null);
@@ -1563,7 +1652,8 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     >
                       {d.label}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1980,13 +2070,15 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
           </div>
         </div>
       )}
-      {/* STUMPS UPFRONT PROMPT: INNINGS COMPLETE -> START 2ND INNINGS */}
+      {/* STUMPS UPFRONT PROMPT: MATCH START (INN 1) OR INNINGS COMPLETE -> START 2ND INNINGS */}
       {inningsBreakModalOpen && snapshot && currentInn && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="row-between" style={{ marginBottom: 8 }}>
               <h3 style={{ margin: 0 }}>
-                🏏 Innings {currentInn.innings_number - 1} Complete!
+                {currentInn.innings_number === 1
+                  ? "🏏 Start Match — Select Openers"
+                  : `🏏 Innings ${currentInn.innings_number - 1} Complete!`}
               </h3>
               <button
                 type="button"
@@ -1997,10 +2089,19 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               </button>
             </div>
             <p style={{ color: "var(--muted)", fontSize: "0.88rem", marginTop: 0 }}>
-              Target set: <strong>{currentInn.target ?? "—"}</strong> runs in{" "}
-              <strong>{currentInn.overs_limit}</strong> overs. Select opening batters for{" "}
-              <strong>{battingTeamName}</strong> and opening bowler for{" "}
-              <strong>{bowlingTeamName}</strong> to start Innings {currentInn.innings_number}.
+              {currentInn.innings_number === 1 ? (
+                <>
+                  Select opening batters for <strong>{battingTeamName}</strong> and opening bowler
+                  for <strong>{bowlingTeamName}</strong> to start scoring.
+                </>
+              ) : (
+                <>
+                  Target set: <strong>{currentInn.target ?? "—"}</strong> runs in{" "}
+                  <strong>{currentInn.overs_limit}</strong> overs. Select opening batters for{" "}
+                  <strong>{battingTeamName}</strong> and opening bowler for{" "}
+                  <strong>{bowlingTeamName}</strong> to start Innings {currentInn.innings_number}.
+                </>
+              )}
             </p>
             <div className="form-grid">
               <label className="field">
@@ -2092,11 +2193,15 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     setInningsNum(currentInn.innings_number);
                     setInningsBreakModalOpen(false);
                     setStatusMsg(
-                      `Innings ${currentInn.innings_number} ready! Target: ${currentInn.target ?? "—"}.`
+                      currentInn.innings_number === 1
+                        ? `Match ready! ${inn2Striker.trim()} & ${inn2NonStriker.trim()} to open vs ${inn2Bowler.trim()}.`
+                        : `Innings ${currentInn.innings_number} ready! Target: ${currentInn.target ?? "—"}.`
                     );
                   }}
                 >
-                  Start Innings {currentInn.innings_number}
+                  {currentInn.innings_number === 1
+                    ? "Start Scoring →"
+                    : `Start Innings ${currentInn.innings_number}`}
                 </button>
               </div>
             </div>
@@ -2126,12 +2231,25 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
             </p>
 
             {(() => {
-              const outOrActive = new Set<string>(
-                currentInn.batters.filter((b) => b.is_out).map((b) => b.player_id)
-              );
-              if (currentInn.striker_id) outOrActive.add(currentInn.striker_id);
-              if (currentInn.non_striker_id) outOrActive.add(currentInn.non_striker_id);
-              const available = battingTeamPlayers.filter((p) => !outOrActive.has(p.full_name));
+              const activeOther = new Set<string>();
+              if (currentInn.striker_id) activeOther.add(currentInn.striker_id);
+              if (currentInn.non_striker_id) activeOther.add(currentInn.non_striker_id);
+
+              const batterByName = new Map(currentInn.batters.map((b) => [b.player_id, b]));
+
+              // Sort: Did not bat (0) -> Retired Hurt RH (1) -> Out OUT (2) at very bottom
+              const categorized = battingTeamPlayers
+                .filter((p) => !activeOther.has(p.full_name))
+                .map((p) => {
+                  const line = batterByName.get(p.full_name);
+                  const isOut = Boolean(line?.is_out);
+                  const isRetiredHurt = Boolean(
+                    line && !line.is_out && line.dismissal_text.toLowerCase().includes("retired hurt")
+                  );
+                  const group = isOut ? 2 : isRetiredHurt ? 1 : 0;
+                  return { player: p, line, isOut, isRetiredHurt, group };
+                })
+                .sort((a, b) => a.group - b.group || a.player.full_name.localeCompare(b.player.full_name));
 
               const pickBatter = (name: string) => {
                 const chosen = name.trim();
@@ -2149,19 +2267,39 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
 
               return (
                 <div className="form-grid">
-                  {available.length > 0 && (
+                  {categorized.length > 0 && (
                     <div className="player-pick-grid">
-                      {available.map((p) => (
+                      {categorized.map(({ player: p, line, isOut, isRetiredHurt }) => (
                         <button
                           key={p.id}
                           type="button"
-                          className="player-pick-btn"
+                          disabled={isOut}
+                          className={`player-pick-btn ${isRetiredHurt ? "last-over" : ""}`}
                           onClick={() => pickBatter(p.full_name)}
                         >
-                          <strong>{p.full_name}</strong>
+                          <div className="row-between" style={{ gap: 6, width: "100%" }}>
+                            <strong>{p.full_name}</strong>
+                            {isOut && (
+                              <span
+                                className="slot-badge booked"
+                                style={{ fontSize: "0.62rem", padding: "1px 6px" }}
+                              >
+                                OUT
+                              </span>
+                            )}
+                            {isRetiredHurt && (
+                              <span
+                                className="slot-badge held"
+                                style={{ fontSize: "0.62rem", padding: "1px 6px" }}
+                              >
+                                RH
+                              </span>
+                            )}
+                          </div>
                           <span className="player-pick-meta">
-                            {p.nickname ? `"${p.nickname}" • ` : ""}
-                            {p.role.replace("_", " ").toUpperCase()}
+                            {isOut || isRetiredHurt
+                              ? `${line?.runs ?? 0}(${line?.balls ?? 0}) • ${line?.dismissal_text}`
+                              : `${p.nickname ? `"${p.nickname}" • ` : ""}${p.role.replace("_", " ").toUpperCase()}`}
                           </span>
                         </button>
                       ))}
@@ -2303,6 +2441,51 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
         }}
         onCancel={() => setEndInningsConfirmOpen(false)}
       />
+
+      {/* MATCH COMPLETED CELEBRATION DIALOG */}
+      {matchCompleteModalOpen && snapshot && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ textAlign: "center" }}>
+            <div style={{ fontSize: "2.4rem", lineHeight: 1 }}>🏆</div>
+            <h3 style={{ margin: "10px 0 6px" }}>Match Completed!</h3>
+            <div className="alert success" style={{ fontSize: "1rem", fontWeight: 800, marginBottom: 14 }}>
+              {snapshot.result_text || "Match finished."}
+            </div>
+            <div className="stumps-rate-pills" style={{ justifyContent: "center", marginBottom: 18 }}>
+              {snapshot.innings.map((inn) => (
+                <div key={inn.innings_number} className="stumps-stat-box accent">
+                  <span className="stumps-stat-lbl">INNINGS {inn.innings_number}</span>
+                  <strong>
+                    {inn.runs}/{inn.wickets} ({inn.overs_display})
+                  </strong>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="pad-btn"
+                onClick={() => {
+                  setMatchCompleteModalOpen(false);
+                  navigate(`/matches/${selectedMatchId}/details`);
+                }}
+              >
+                View Details
+              </button>
+              <button
+                type="button"
+                className="pad-btn primary"
+                onClick={() => {
+                  setMatchCompleteModalOpen(false);
+                  navigate("/matches");
+                }}
+              >
+                End Match →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

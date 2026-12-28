@@ -265,3 +265,81 @@ def test_cannot_score_after_innings_or_match_complete() -> None:
             chase_events + [_ev(9, innings_number=2, striker="B1", non_striker="B2", bowler="A1", runs_off_bat=1)],
         )
     assert exc2.value.code == "INNINGS_COMPLETE"
+
+
+def test_free_hit_and_no_ball_dismissal_protection_and_caught_bowled() -> None:
+    rules = {"overs_per_innings": 5, "balls_per_over": 6, "players_per_side": 11, "free_hit_on_no_ball": True}
+    nb_ev = _ev(1, striker="A1", non_striker="A2", bowler="B1", extra_type="NO_BALL", extra_runs=2)
+    snap_nb = compute_match_snapshot("m1", rules, [nb_ev])
+    inn_nb = snap_nb["innings"][0]
+    assert inn_nb["is_free_hit"] is True
+    # Only +1 penalty is recorded in no_balls; 2 extra runs go to byes (not bowler)
+    assert inn_nb["extras"]["no_balls"] == 1
+    assert inn_nb["extras"]["byes"] == 2
+    assert inn_nb["bowlers"][0]["runs"] == 1
+
+    # Bowled on a Free Hit must be rejected
+    with pytest.raises(AppError) as exc_fh:
+        compute_match_snapshot(
+            "m1",
+            rules,
+            [nb_ev, _ev(2, striker="A1", non_striker="A2", bowler="B1", is_wicket=True, dismissal_type="BOWLED")],
+        )
+    assert exc_fh.value.code == "FREE_HIT_DISMISSAL_NOT_ALLOWED"
+
+    # Caught off a No Ball must be rejected
+    with pytest.raises(AppError) as exc_nb:
+        compute_match_snapshot(
+            "m1",
+            rules,
+            [_ev(1, extra_type="NO_BALL", is_wicket=True, dismissal_type="CAUGHT", fielder_id="F1")],
+        )
+    assert exc_nb.value.code == "NO_BALL_DISMISSAL_NOT_ALLOWED"
+
+    # Run out on a Free Hit IS allowed
+    snap_ro = compute_match_snapshot(
+        "m1",
+        rules,
+        [nb_ev, _ev(2, striker="A1", non_striker="A2", bowler="B1", is_wicket=True, dismissal_type="RUN_OUT", fielder_id="F1", next_batter_id="A3")],
+    )
+    assert snap_ro["innings"][0]["wickets"] == 1
+    assert snap_ro["innings"][0]["is_free_hit"] is False
+
+    # Caught & bowled formatting ("c & b <bowler>")
+    snap_cb = compute_match_snapshot(
+        "m1",
+        rules,
+        [_ev(1, striker="A1", non_striker="A2", bowler="B1", is_wicket=True, dismissal_type="CAUGHT", fielder_id="B1", next_batter_id="A3")],
+    )
+    assert snap_cb["innings"][0]["batters"][0]["dismissal_text"] == "c & b B1"
+
+    # Wide + wicket badge shows W+Wd
+    snap_wwd = compute_match_snapshot(
+        "m1",
+        rules,
+        [_ev(1, extra_type="WIDE", is_wicket=True, dismissal_type="STUMPED", fielder_id="WK1", next_batter_id="A3")],
+    )
+    assert snap_wwd["innings"][0]["current_over_balls"][0]["label"] == "W+Wd"
+
+
+def test_local_tournament_zero_run_wide_and_no_ball() -> None:
+    rules = {
+        "overs_per_innings": 5,
+        "balls_per_over": 6,
+        "players_per_side": 11,
+        "free_hit_on_no_ball": True,
+    }
+    events = [
+        _ev(1, extra_type="WIDE", extra_runs=0, commentary="ZERO_RUN"),
+        _ev(2, extra_type="NO_BALL", runs_off_bat=0, commentary="ZERO_RUN"),
+        _ev(3, extra_type="WIDE", extra_runs=0),
+        _ev(4, extra_type="NO_BALL", runs_off_bat=4),
+    ]
+    snap = compute_match_snapshot("m1", rules, events)
+    inn = snap["innings"][0]
+    assert inn["runs"] == 6
+    assert inn["legal_balls"] == 0
+    assert inn["extras"]["wides"] == 1
+    assert inn["extras"]["no_balls"] == 1
+    assert inn["is_free_hit"] is True
+    assert [b["label"] for b in inn["current_over_balls"]] == ["0Wd", "0Nb", "Wd", "4Nb"]

@@ -15,6 +15,14 @@ interface MatchSummary {
   players_per_side: number;
   round_label: string;
   result_text?: string | null;
+  scheduled_at?: string | null;
+}
+
+function formatMatchDate(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
 }
 
 interface Props {
@@ -90,6 +98,7 @@ export function MatchListPage({ session, onRequireAuth }: Props) {
             <thead>
               <tr>
                 <th>Match</th>
+                <th>Date</th>
                 <th>Format</th>
                 <th>Overs</th>
                 <th>Venue</th>
@@ -110,6 +119,7 @@ export function MatchListPage({ session, onRequireAuth }: Props) {
                       </div>
                     )}
                   </td>
+                  <td>{formatMatchDate(m.scheduled_at)}</td>
                   <td>{m.match_format}</td>
                   <td>{m.overs_per_innings} ov</td>
                   <td>{m.venue_name || "—"}</td>

@@ -11,7 +11,7 @@ from app.api.deps import AuthContext, require_roles, resolve_public_tenant
 from app.core.cache import cache
 from app.core.database import get_db
 from app.core.errors import AppError
-from app.models.scoring import BallEvent
+from app.models.scoring import BallEvent, MatchScore
 from app.models.tenant import Tenant
 from app.models.tournament import Match, Player, Team, Tournament
 from app.schemas.scoring import BallEventInput, MatchCreateRequest
@@ -71,6 +71,14 @@ def _enrich_snapshot(snapshot: dict, match: Match, team_names: dict[str, str]) -
         else (snapshot["team_b_name"] if match.toss_winner_team_id == match.team_b_id else None)
     )
     snapshot["round_label"] = match.round_label
+    # Prefix winning team name onto canonical result_text ("Won by X wickets/runs")
+    res_txt = snapshot.get("result_text") or ""
+    if snapshot.get("status") == "COMPLETED" and res_txt.startswith("Won by "):
+        a_bats_first = (match.batting_first_team_id or match.team_a_id) == match.team_a_id
+        bat_first_name = snapshot["team_a_name"] if a_bats_first else snapshot["team_b_name"]
+        bat_second_name = snapshot["team_b_name"] if a_bats_first else snapshot["team_a_name"]
+        winner_name = bat_second_name if "wicket" in res_txt.lower() else bat_first_name
+        snapshot["result_text"] = f"{winner_name} {res_txt[0].lower()}{res_txt[1:]}"
     return snapshot
 
 
@@ -83,6 +91,39 @@ async def _team_name_map(session: AsyncSession, tenant_id: str, team_ids: list[s
     return {t.id: t.name for t in res.scalars().all()}
 
 
+async def _upsert_match_score(session: AsyncSession, match: Match, snapshot: dict) -> None:
+    """Persist the canonical match score JSON and summary columns in match_score."""
+    innings_list = snapshot.get("innings") or []
+    inn1 = next((i for i in innings_list if i.get("innings_number") == 1), None)
+    inn2 = next((i for i in innings_list if i.get("innings_number") == 2), None)
+
+    res = await session.execute(
+        select(MatchScore).where(
+            and_(MatchScore.tenant_id == match.tenant_id, MatchScore.match_id == match.id)
+        )
+    )
+    record = res.scalar_one_or_none()
+    if record is None:
+        record = MatchScore(
+            tenant_id=match.tenant_id,
+            match_id=match.id,
+        )
+        session.add(record)
+
+    record.status = snapshot.get("status", match.status)
+    record.current_innings = int(snapshot.get("current_innings", 1))
+    record.result_text = snapshot.get("result_text")
+    record.innings_1_runs = int(inn1["runs"]) if inn1 else 0
+    record.innings_1_wickets = int(inn1["wickets"]) if inn1 else 0
+    record.innings_1_overs = str(inn1["overs_display"]) if inn1 else "0.0"
+    record.innings_2_runs = int(inn2["runs"]) if inn2 else 0
+    record.innings_2_wickets = int(inn2["wickets"]) if inn2 else 0
+    record.innings_2_overs = str(inn2["overs_display"]) if inn2 else "0.0"
+    record.event_count = int(snapshot.get("event_count", 0))
+    record.snapshot_json = snapshot
+    await session.flush()
+
+
 async def _rebuild_and_broadcast(session: AsyncSession, match: Match) -> dict:
     ev_res = await session.execute(
         select(BallEvent)
@@ -93,6 +134,9 @@ async def _rebuild_and_broadcast(session: AsyncSession, match: Match) -> dict:
     snapshot = compute_match_snapshot(match.id, _match_rules(match), events)
     team_names = await _team_name_map(session, match.tenant_id, [match.team_a_id, match.team_b_id])
     _enrich_snapshot(snapshot, match, team_names)
+    match.status = snapshot["status"]
+    match.result_text = snapshot["result_text"]
+    await _upsert_match_score(session, match, snapshot)
     await cache.set_json(f"match:snapshot:{match.id}", snapshot, ttl_seconds=10)
     await sse_hub.publish(match.id, snapshot)
     return snapshot
@@ -131,12 +175,49 @@ async def list_public_matches(
     ]
 
 
+async def _get_or_create_team(
+    session: AsyncSession,
+    tenant_id: str,
+    tournament_id: str,
+    raw_name: str,
+) -> Team:
+    name = raw_name.strip()
+    existing_res = await session.execute(
+        select(Team).where(
+            and_(Team.tenant_id == tenant_id, func.lower(Team.name) == name.lower())
+        ).limit(1)
+    )
+    existing = existing_res.scalar_one_or_none()
+    if existing is not None:
+        return existing
+
+    code = "".join(ch for ch in name.upper() if ch.isalnum())[:3] or "TM"
+    team = Team(
+        tenant_id=tenant_id,
+        tournament_id=tournament_id,
+        name=name,
+        short_code=code,
+    )
+    session.add(team)
+    await session.flush()
+    return team
+
+
 @router.post("/matches", status_code=201)
 async def create_match(
     payload: MatchCreateRequest,
     ctx: AuthContext = Depends(require_roles("tenant_owner", "tenant_admin", "scorer", "umpire")),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    team_a_name = payload.team_a_name.strip()
+    team_b_name = payload.team_b_name.strip()
+    if team_a_name.lower() == team_b_name.lower():
+        raise AppError(
+            "SAME_TEAM_NOT_ALLOWED",
+            "Team A and Team B must be different teams.",
+            status_code=400,
+        )
+
     # Ensure a tournament container exists for teams when creating a quick/friendly match
     tournament_id = payload.tournament_id
     if not tournament_id:
@@ -158,20 +239,8 @@ async def create_match(
             await session.flush()
         tournament_id = t.id
 
-    team_a = Team(
-        tenant_id=ctx.tenant_id,
-        tournament_id=tournament_id,
-        name=payload.team_a_name,
-        short_code=payload.team_a_name[:3].upper(),
-    )
-    team_b = Team(
-        tenant_id=ctx.tenant_id,
-        tournament_id=tournament_id,
-        name=payload.team_b_name,
-        short_code=payload.team_b_name[:3].upper(),
-    )
-    session.add_all([team_a, team_b])
-    await session.flush()
+    team_a = await _get_or_create_team(session, ctx.tenant_id, tournament_id, team_a_name)
+    team_b = await _get_or_create_team(session, ctx.tenant_id, tournament_id, team_b_name)
 
     toss_winner_id = team_a.id if payload.toss_winner == "team_a" else team_b.id
     batting_first_id = (
@@ -186,8 +255,8 @@ async def create_match(
         ground_id=payload.ground_id,
         team_a_id=team_a.id,
         team_b_id=team_b.id,
-        team_a_name=payload.team_a_name,
-        team_b_name=payload.team_b_name,
+        team_a_name=team_a.name,
+        team_b_name=team_b.name,
         venue_name=payload.venue_name,
         scheduled_at=datetime.now(timezone.utc),
         status="LIVE",
@@ -449,6 +518,7 @@ async def append_ball_event(
 
     match.status = snapshot["status"]
     match.result_text = snapshot["result_text"]
+    await _upsert_match_score(session, match, snapshot)
     await session.commit()
 
     await cache.set_json(f"match:snapshot:{match.id}", snapshot, ttl_seconds=10)

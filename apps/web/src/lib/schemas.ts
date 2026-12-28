@@ -267,4 +267,5 @@ export const ballEventSchema = z.object({
   revised_target: z.coerce.number().int().min(1).nullable().optional(),
   revised_overs: z.coerce.number().min(0.1).nullable().optional(),
   allow_consecutive_override: z.boolean().optional().default(false),
+  commentary: z.string().max(500).nullable().optional(),
 });

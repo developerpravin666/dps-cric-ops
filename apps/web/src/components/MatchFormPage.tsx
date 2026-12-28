@@ -28,6 +28,15 @@ interface MatchDetail {
   toss_decision: "bat" | "bowl";
 }
 
+interface TeamOption {
+  id: string;
+  name: string;
+  short_code: string;
+  player_count?: number;
+}
+
+const CREATE_NEW_VALUE = "__CREATE_NEW__";
+
 interface Props {
   session: AuthSession | null;
   onRequireAuth: () => void;
@@ -39,6 +48,9 @@ export function MatchFormPage({ session, onRequireAuth }: Props) {
   const isEdit = Boolean(id);
   const tenantSlug = session?.tenant_slug || DEFAULT_TENANT_SLUG;
 
+  const [teams, setTeams] = useState<TeamOption[]>([]);
+  const [teamAMode, setTeamAMode] = useState<"select" | "new">("select");
+  const [teamBMode, setTeamBMode] = useState<"select" | "new">("select");
   const [teamA, setTeamA] = useState("");
   const [teamB, setTeamB] = useState("");
   const [venue, setVenue] = useState("");
@@ -52,6 +64,22 @@ export function MatchFormPage({ session, onRequireAuth }: Props) {
   const [tossDecision, setTossDecision] = useState<"bat" | "bowl">("bat");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!session) return;
+    apiRequest<TeamOption[]>("/teams", {}, session.access_token)
+      .then((list) => {
+        setTeams(list);
+        if (list.length === 0) {
+          setTeamAMode("new");
+          setTeamBMode("new");
+        }
+      })
+      .catch(() => {
+        setTeamAMode("new");
+        setTeamBMode("new");
+      });
+  }, [session]);
 
   useEffect(() => {
     if (!isEdit || !id) return;
@@ -93,6 +121,10 @@ export function MatchFormPage({ session, onRequireAuth }: Props) {
     });
     if (!data) {
       setFieldErrors(nextErrors);
+      return;
+    }
+    if (data.team_a_name.trim().toLowerCase() === data.team_b_name.trim().toLowerCase()) {
+      setFieldErrors({ team_b_name: "Team B must be different from Team A" });
       return;
     }
 
@@ -137,26 +169,109 @@ export function MatchFormPage({ session, onRequireAuth }: Props) {
 
       <form noValidate onSubmit={handleSubmit} className="form-grid">
         <div className="grid-2">
-          <label className="field">
-            <span>Team A Name *</span>
-            <input
-              className={fieldErrors.team_a_name ? "input-error" : ""}
-              placeholder="e.g. Royal Strikers"
-              value={teamA}
-              onChange={(e) => setTeamA(e.target.value)}
-            />
+          <div className="field">
+            <div className="row-between">
+              <span>Team A *</span>
+              {teams.length > 0 && teamAMode === "new" && (
+                <button
+                  type="button"
+                  className="ball-edit-btn"
+                  style={{ fontSize: "0.72rem", padding: "2px 8px" }}
+                  onClick={() => {
+                    setTeamAMode("select");
+                    setTeamA("");
+                  }}
+                >
+                  Choose existing
+                </button>
+              )}
+            </div>
+            {teams.length > 0 && teamAMode === "select" ? (
+              <select
+                className={fieldErrors.team_a_name ? "input-error" : ""}
+                value={teamA}
+                onChange={(e) => {
+                  if (e.target.value === CREATE_NEW_VALUE) {
+                    setTeamAMode("new");
+                    setTeamA("");
+                  } else {
+                    setTeamA(e.target.value);
+                  }
+                }}
+              >
+                <option value="">Select Team A</option>
+                {teams
+                  .filter((t) => t.name.toLowerCase() !== teamB.trim().toLowerCase())
+                  .map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                      {typeof t.player_count === "number" ? ` (${t.player_count} players)` : ""}
+                    </option>
+                  ))}
+                <option value={CREATE_NEW_VALUE}>+ Create new team…</option>
+              </select>
+            ) : (
+              <input
+                className={fieldErrors.team_a_name ? "input-error" : ""}
+                placeholder="Enter new Team A name"
+                value={teamA}
+                onChange={(e) => setTeamA(e.target.value)}
+              />
+            )}
             {fieldErrors.team_a_name && <span className="field-error">{fieldErrors.team_a_name}</span>}
-          </label>
-          <label className="field">
-            <span>Team B Name *</span>
-            <input
-              className={fieldErrors.team_b_name ? "input-error" : ""}
-              placeholder="e.g. Thunder XI"
-              value={teamB}
-              onChange={(e) => setTeamB(e.target.value)}
-            />
+          </div>
+
+          <div className="field">
+            <div className="row-between">
+              <span>Team B *</span>
+              {teams.length > 0 && teamBMode === "new" && (
+                <button
+                  type="button"
+                  className="ball-edit-btn"
+                  style={{ fontSize: "0.72rem", padding: "2px 8px" }}
+                  onClick={() => {
+                    setTeamBMode("select");
+                    setTeamB("");
+                  }}
+                >
+                  Choose existing
+                </button>
+              )}
+            </div>
+            {teams.length > 0 && teamBMode === "select" ? (
+              <select
+                className={fieldErrors.team_b_name ? "input-error" : ""}
+                value={teamB}
+                onChange={(e) => {
+                  if (e.target.value === CREATE_NEW_VALUE) {
+                    setTeamBMode("new");
+                    setTeamB("");
+                  } else {
+                    setTeamB(e.target.value);
+                  }
+                }}
+              >
+                <option value="">Select Team B</option>
+                {teams
+                  .filter((t) => t.name.toLowerCase() !== teamA.trim().toLowerCase())
+                  .map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                      {typeof t.player_count === "number" ? ` (${t.player_count} players)` : ""}
+                    </option>
+                  ))}
+                <option value={CREATE_NEW_VALUE}>+ Create new team…</option>
+              </select>
+            ) : (
+              <input
+                className={fieldErrors.team_b_name ? "input-error" : ""}
+                placeholder="Enter new Team B name"
+                value={teamB}
+                onChange={(e) => setTeamB(e.target.value)}
+              />
+            )}
             {fieldErrors.team_b_name && <span className="field-error">{fieldErrors.team_b_name}</span>}
-          </label>
+          </div>
         </div>
 
         <div className="grid-2">

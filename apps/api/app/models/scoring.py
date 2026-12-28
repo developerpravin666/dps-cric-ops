@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TenantScopedMixin, TimestampMixin, new_uuid
@@ -46,3 +46,31 @@ class BallEvent(Base, TenantScopedMixin, TimestampMixin):
     is_voided: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     commentary: Mapped[str | None] = mapped_column(String(500), nullable=True)
     recorded_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class MatchScore(Base, TenantScopedMixin, TimestampMixin):
+    """Persisted canonical match score snapshot (JSON + indexed summary columns)."""
+
+    __tablename__ = "match_score"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "match_id", name="uq_match_score_tenant_match"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    match_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("matches.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(24), default="LIVE", nullable=False)
+    current_innings: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    result_text: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    innings_1_runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    innings_1_wickets: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    innings_1_overs: Mapped[str] = mapped_column(String(16), default="0.0", nullable=False)
+
+    innings_2_runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    innings_2_wickets: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    innings_2_overs: Mapped[str] = mapped_column(String(16), default="0.0", nullable=False)
+
+    event_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    snapshot_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
