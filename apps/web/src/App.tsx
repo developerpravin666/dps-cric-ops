@@ -12,6 +12,8 @@ import { PlayerImportPage } from "./components/PlayerImportPage";
 import { PlayerListPage } from "./components/PlayerListPage";
 import { RegisterPage } from "./components/RegisterPage";
 import { Sidebar } from "./components/Sidebar";
+import { TeamFormPage } from "./components/TeamFormPage";
+import { TeamListPage } from "./components/TeamListPage";
 import { TournamentHubPage } from "./components/TournamentHubPage";
 import { loadStoredSession, saveStoredSession, type AuthSession } from "./lib/api";
 
@@ -21,6 +23,8 @@ const PAGE_TITLES: Record<string, string> = {
   "/live": "Live Scorecard",
   "/matches": "Matches",
   "/matches/new": "New Match",
+  "/teams": "Teams",
+  "/teams/new": "Add Team",
   "/players": "Players Roster",
   "/players/new": "Add Player",
   "/players/import": "Import Players",
@@ -48,6 +52,11 @@ function AppRoutes() {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     return localStorage.getItem("cricops_sidebar_collapsed") === "true";
   });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -98,11 +107,21 @@ function AppRoutes() {
     );
   }
 
+  const handleMenuButtonClick = () => {
+    if (window.innerWidth <= 820) {
+      setMobileMenuOpen((prev) => !prev);
+    } else {
+      toggleCollapse();
+    }
+  };
+
   return (
     <div className="layout-shell">
       <Sidebar
         session={session}
         collapsed={collapsed}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
         onToggleCollapse={toggleCollapse}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -114,9 +133,9 @@ function AppRoutes() {
             <button
               type="button"
               className="icon-btn"
-              onClick={toggleCollapse}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label="Toggle sidebar"
+              onClick={handleMenuButtonClick}
+              title={collapsed ? "Expand sidebar" : "Toggle menu"}
+              aria-label="Toggle navigation menu"
             >
               ☰
             </button>
@@ -153,6 +172,18 @@ function AppRoutes() {
             <Route
               path="/matches/:id/edit"
               element={<MatchFormPage session={session} onRequireAuth={goToLogin} />}
+            />
+            <Route
+              path="/teams"
+              element={<TeamListPage session={session} onRequireAuth={goToLogin} />}
+            />
+            <Route
+              path="/teams/new"
+              element={<TeamFormPage session={session} onRequireAuth={goToLogin} />}
+            />
+            <Route
+              path="/teams/:id/edit"
+              element={<TeamFormPage session={session} onRequireAuth={goToLogin} />}
             />
             <Route
               path="/players"

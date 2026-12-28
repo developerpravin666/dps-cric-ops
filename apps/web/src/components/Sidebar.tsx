@@ -4,6 +4,8 @@ import type { AuthSession } from "../lib/api";
 interface SidebarProps {
   session: AuthSession | null;
   collapsed: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
   onToggleCollapse: () => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
@@ -20,6 +22,8 @@ interface MenuItem {
 export function Sidebar({
   session,
   collapsed,
+  mobileOpen,
+  onCloseMobile,
   onToggleCollapse,
   theme,
   onToggleTheme,
@@ -37,6 +41,7 @@ export function Sidebar({
       items: [
         { to: "/live", label: "Live Scorecard", icon: "🏏" },
         { to: "/matches", label: "Matches", icon: "📋" },
+        { to: "/teams", label: "Teams", icon: "🛡️" },
         { to: "/players", label: "Players", icon: "👥" },
       ],
     },
@@ -81,28 +86,38 @@ export function Sidebar({
         .toUpperCase()
     : "G";
 
+  const showLabels = !collapsed || mobileOpen;
+
   return (
-    <aside
-      className={`sidebar ${collapsed ? "collapsed" : ""}`}
-      aria-label="Sidebar navigation"
-    >
+    <>
+      {mobileOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`sidebar ${collapsed && !mobileOpen ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
+        aria-label="Sidebar navigation"
+      >
       <div className="sidebar-brand">
         <div className="sidebar-brand-row">
-          <Link to="/live" className="brand" title="DPS CricOps">
+          <Link to="/live" className="brand" title="DPS CricOps" onClick={onCloseMobile}>
             <span className="brand-dot" />
-            {!collapsed && <span>DPS CricOps</span>}
+            {showLabels && <span>DPS CricOps</span>}
           </Link>
           <button
             type="button"
             className="icon-btn"
-            onClick={onToggleCollapse}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={mobileOpen ? onCloseMobile : onToggleCollapse}
+            title={mobileOpen ? "Close menu" : collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={mobileOpen ? "Close menu" : collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
-            {collapsed ? "»" : "«"}
+            {mobileOpen ? "✕" : collapsed ? "»" : "«"}
           </button>
         </div>
-        {!collapsed && (
+        {showLabels && (
           <div className="role-pill" style={{ marginTop: 10, display: "inline-block" }}>
             {session?.tenant_slug || "demo-club"}
           </div>
@@ -112,19 +127,20 @@ export function Sidebar({
       <nav className="sidebar-nav">
         {groups.map((group) => (
           <div key={group.title} className="sidebar-group">
-            {!collapsed && <div className="sidebar-group-title">{group.title}</div>}
+            {showLabels && <div className="sidebar-group-title">{group.title}</div>}
             {group.items.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
                 title={item.label}
+                onClick={onCloseMobile}
                 className={({ isActive }) => `sidebar-link ${isActive ? "active" : ""}`}
               >
                 <span className="sidebar-icon" aria-hidden="true">
                   {item.icon}
                 </span>
-                {!collapsed && <span className="sidebar-label">{item.label}</span>}
+                {showLabels && <span className="sidebar-label">{item.label}</span>}
               </NavLink>
             ))}
           </div>
@@ -140,7 +156,7 @@ export function Sidebar({
           aria-label="Toggle color theme"
         >
           <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
-          {!collapsed && <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>}
+          {showLabels && <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>}
         </button>
 
         {session ? (
@@ -149,7 +165,7 @@ export function Sidebar({
               <div className="avatar-circle" title={session.full_name}>
                 {initials}
               </div>
-              {!collapsed && (
+              {showLabels && (
                 <div style={{ minWidth: 0 }}>
                   <div className="sidebar-user-name">{session.full_name}</div>
                   <div className="sidebar-user-role">{session.role}</div>
@@ -163,16 +179,16 @@ export function Sidebar({
               onClick={onLogout}
               title="Logout"
             >
-              {collapsed ? "↪" : "Logout"}
+              {showLabels ? "Logout" : "↪"}
             </button>
           </>
         ) : (
           <div className="sidebar-auth-actions">
-            <Link to="/login" className="pad-btn primary auth-link-btn" title="Sign In">
-              {collapsed ? "→" : "Sign In"}
+            <Link to="/login" className="pad-btn primary auth-link-btn" title="Sign In" onClick={onCloseMobile}>
+              {showLabels ? "Sign In" : "→"}
             </Link>
-            {!collapsed && (
-              <Link to="/register" className="pad-btn auth-link-btn" title="Register">
+            {showLabels && (
+              <Link to="/register" className="pad-btn auth-link-btn" title="Register" onClick={onCloseMobile}>
                 Register
               </Link>
             )}
@@ -180,5 +196,6 @@ export function Sidebar({
         )}
       </div>
     </aside>
+    </>
   );
 }

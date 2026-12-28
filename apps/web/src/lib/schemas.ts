@@ -187,6 +187,7 @@ export const addTeamSchema = z.object({
     .toUpperCase()
     .min(2, "Short code must be 2–10 characters")
     .max(10),
+  tournament_id: z.string().nullable().optional(),
 });
 
 // -----------------------------------------------------------------------------

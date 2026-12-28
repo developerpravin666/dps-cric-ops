@@ -329,6 +329,7 @@ async def get_match_players(
         "team_a_name": team_a_name,
         "team_b_id": match.team_b_id,
         "team_b_name": team_b_name,
+        "batting_first_team_id": match.batting_first_team_id or match.team_a_id,
         "team_a_players": [_ser(p) for p in players if p.team_id == match.team_a_id],
         "team_b_players": [_ser(p) for p in players if p.team_id == match.team_b_id],
         "all_players": [_ser(p) for p in players],
