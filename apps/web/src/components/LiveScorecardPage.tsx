@@ -212,6 +212,10 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [fielderName, setFielderName] = useState("");
   const [nextBatterName, setNextBatterName] = useState("");
   const [moreModalOpen, setMoreModalOpen] = useState(false);
+  const [nextBatterModalOpen, setNextBatterModalOpen] = useState(false);
+  const [nextBowlerModalOpen, setNextBowlerModalOpen] = useState(false);
+  const [customNextBatter, setCustomNextBatter] = useState("");
+  const [customNextBowler, setCustomNextBowler] = useState("");
   const [dlsTarget, setDlsTarget] = useState("");
   const [dlsOvers, setDlsOvers] = useState("");
   const [editingBall, setEditingBall] = useState<BallEventRecord | null>(null);
@@ -346,6 +350,19 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
       setSnapshot(res.snapshot);
       syncCreaseFromSnapshot(res.snapshot);
       setAllowOverride(false);
+      // Stumps-style upfront prompts: new batter after wicket, next bowler after over
+      const updatedInn =
+        res.snapshot.innings.find((i) => i.innings_number === res.snapshot.current_innings) ||
+        res.snapshot.innings[0];
+      if (updatedInn && !updatedInn.is_complete) {
+        if (updatedInn.needs_next_batter) {
+          setCustomNextBatter("");
+          setNextBatterModalOpen(true);
+        } else if (updatedInn.needs_next_bowler) {
+          setCustomNextBowler("");
+          setNextBowlerModalOpen(true);
+        }
+      }
       const events = await apiRequest<BallEventRecord[]>(
         `/scoring/public/${tenantSlug}/matches/${selectedMatchId}/events`
       );
@@ -457,7 +474,16 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   // Keyboard shortcuts for rapid pavilion scoring (disabled while typing or in modals)
   useEffect(() => {
     if (!canScore || subTab !== "live" || !selectedMatchId) return;
-    if (extraModal || wicketModalOpen || moreModalOpen || editingBall || newMatchOpen) return;
+    if (
+      extraModal ||
+      wicketModalOpen ||
+      moreModalOpen ||
+      editingBall ||
+      newMatchOpen ||
+      nextBatterModalOpen ||
+      nextBowlerModalOpen
+    )
+      return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -967,22 +993,32 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       </td>
                     </tr>
                   ) : (
-                    currentInn.batters.map((b) => (
-                      <tr key={b.player_id}>
-                        <td>
-                          {b.player_id}
-                          {b.is_on_strike && !b.is_out && <span className="badge-striker">*</span>}
-                          <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
-                            {b.dismissal_text}
-                          </div>
-                        </td>
-                        <td><strong>{b.runs}</strong></td>
-                        <td>{b.balls}</td>
-                        <td>{b.fours}</td>
-                        <td>{b.sixes}</td>
-                        <td>{b.strike_rate.toFixed(1)}</td>
-                      </tr>
-                    ))
+                    currentInn.batters.map((b) => {
+                      const isAtCrease =
+                        !b.is_out && (b.player_id === striker || b.player_id === nonStriker);
+                      return (
+                        <tr key={b.player_id}>
+                          <td>
+                            {isAtCrease ? (
+                              <strong>{b.player_id}</strong>
+                            ) : (
+                              <span>{b.player_id}</span>
+                            )}
+                            {b.is_on_strike && !b.is_out && (
+                              <span className="badge-striker">*</span>
+                            )}
+                            <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                              {b.dismissal_text}
+                            </div>
+                          </td>
+                          <td><strong>{b.runs}</strong></td>
+                          <td>{b.balls}</td>
+                          <td>{b.fours}</td>
+                          <td>{b.sixes}</td>
+                          <td>{b.strike_rate.toFixed(1)}</td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1057,7 +1093,12 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 <tbody>
                   {inn.batters.map((b) => (
                     <tr key={b.player_id}>
-                      <td>{b.player_id}</td>
+                      <td>
+                        {!b.is_out ? <strong>{b.player_id}</strong> : b.player_id}
+                        {b.is_on_strike && !b.is_out && (
+                          <span className="badge-striker">*</span>
+                        )}
+                      </td>
                       <td style={{ color: "var(--muted)" }}>{b.dismissal_text}</td>
                       <td><strong>{b.runs}</strong></td>
                       <td>{b.balls}</td>
@@ -1640,6 +1681,179 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* STUMPS UPFRONT PROMPT: SELECT NEW BATTER */}
+      {nextBatterModalOpen && currentInn && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <h3 style={{ margin: 0 }}>🏏 Wicket! Select New Batter</h3>
+              <button
+                type="button"
+                className="tab-btn"
+                onClick={() => setNextBatterModalOpen(false)}
+              >
+                Later
+              </button>
+            </div>
+            <p style={{ color: "var(--muted)", fontSize: "0.86rem", marginTop: 0 }}>
+              Tap the incoming batter from <strong>{battingTeamName}</strong> to continue scoring.
+            </p>
+
+            {(() => {
+              const outOrActive = new Set<string>(
+                currentInn.batters.filter((b) => b.is_out).map((b) => b.player_id)
+              );
+              if (currentInn.striker_id) outOrActive.add(currentInn.striker_id);
+              if (currentInn.non_striker_id) outOrActive.add(currentInn.non_striker_id);
+              const available = battingTeamPlayers.filter((p) => !outOrActive.has(p.full_name));
+
+              const pickBatter = (name: string) => {
+                if (!name.trim()) return;
+                if (!currentInn.striker_id) setStriker(name.trim());
+                else setNonStriker(name.trim());
+                setNextBatterModalOpen(false);
+                setStatusMsg(`${name.trim()} is now at the crease.`);
+              };
+
+              return (
+                <div className="form-grid">
+                  {available.length > 0 && (
+                    <div className="player-pick-grid">
+                      {available.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="player-pick-btn"
+                          onClick={() => pickBatter(p.full_name)}
+                        >
+                          <strong>{p.full_name}</strong>
+                          <span className="player-pick-meta">
+                            {p.nickname ? `"${p.nickname}" • ` : ""}
+                            {p.role.replace("_", " ").toUpperCase()}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      list="players-roster"
+                      placeholder="Or type batter name..."
+                      value={customNextBatter}
+                      onChange={(e) => setCustomNextBatter(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="pad-btn primary"
+                      disabled={!customNextBatter.trim()}
+                      onClick={() => pickBatter(customNextBatter)}
+                    >
+                      Select
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* STUMPS UPFRONT PROMPT: OVER COMPLETE -> SELECT NEXT BOWLER */}
+      {nextBowlerModalOpen && currentInn && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <h3 style={{ margin: 0 }}>🎯 Over Complete! Select Next Bowler</h3>
+              <button
+                type="button"
+                className="tab-btn"
+                onClick={() => setNextBowlerModalOpen(false)}
+              >
+                Later
+              </button>
+            </div>
+            <p style={{ color: "var(--muted)", fontSize: "0.86rem", marginTop: 0 }}>
+              Choose the next bowler from <strong>{bowlingTeamName}</strong> (previous over:{" "}
+              <strong>{currentInn.last_over_bowler_id || "—"}</strong>).
+            </p>
+
+            <label className="checkbox-row" style={{ marginBottom: 12 }}>
+              <input
+                type="checkbox"
+                checked={allowOverride}
+                onChange={(e) => setAllowOverride(e.target.checked)}
+              />
+              Allow consecutive over override
+            </label>
+
+            {(() => {
+              const pickBowler = (name: string) => {
+                if (!name.trim()) return;
+                setBowler(name.trim());
+                setNextBowlerModalOpen(false);
+                void sendEvent(
+                  {
+                    event_type: "CHANGE_BOWLER",
+                    bowler_id: name.trim(),
+                    allow_consecutive_override: allowOverride,
+                  },
+                  `${name.trim()} is bowling the next over.`
+                );
+              };
+
+              return (
+                <div className="form-grid">
+                  {bowlingTeamPlayers.length > 0 && (
+                    <div className="player-pick-grid">
+                      {bowlingTeamPlayers.map((p) => {
+                        const isLast = p.full_name === currentInn.last_over_bowler_id;
+                        const fig = currentInn.bowlers.find((bw) => bw.player_id === p.full_name);
+                        const disabled = isLast && !allowOverride;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={disabled}
+                            className={`player-pick-btn ${isLast ? "last-over" : ""}`}
+                            onClick={() => pickBowler(p.full_name)}
+                          >
+                            <strong>
+                              {p.full_name}
+                              {isLast ? " (Last Over)" : ""}
+                            </strong>
+                            <span className="player-pick-meta">
+                              {fig ? `${fig.wickets}-${fig.runs} (${fig.overs_display})` : "0-0 (0.0)"}
+                              {p.nickname ? ` • "${p.nickname}"` : ""}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      list="players-roster"
+                      placeholder="Or type bowler name..."
+                      value={customNextBowler}
+                      onChange={(e) => setCustomNextBowler(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="pad-btn primary"
+                      disabled={!customNextBowler.trim()}
+                      onClick={() => pickBowler(customNextBowler)}
+                    >
+                      Select
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
