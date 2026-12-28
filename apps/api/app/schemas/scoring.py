@@ -28,6 +28,24 @@ BallEventType = Literal[
 ]
 
 
+class MatchCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    team_a_name: str = Field(min_length=2, max_length=140)
+    team_b_name: str = Field(min_length=2, max_length=140)
+    tournament_id: str | None = None
+    ground_id: str | None = None
+    venue_name: str | None = Field(default=None, max_length=160)
+    match_format: str = Field(default="T20", max_length=24)
+    overs_per_innings: int = Field(default=20, ge=1, le=90)
+    balls_per_over: int = Field(default=6, ge=4, le=8)
+    players_per_side: int = Field(default=11, ge=2, le=15)
+    allow_consecutive_overs: bool = False
+    free_hit_on_no_ball: bool = True
+    toss_winner: Literal["team_a", "team_b"] = "team_a"
+    toss_decision: Literal["bat", "bowl"] = "bat"
+    round_label: str = Field(default="Friendly", max_length=64)
+
+
 class MatchRulesConfig(BaseModel):
     match_format: str = "T20"
     overs_per_innings: int = Field(default=20, ge=1, le=90)

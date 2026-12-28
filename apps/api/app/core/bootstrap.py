@@ -143,11 +143,52 @@ def run_alembic_upgrade_head() -> None:
     command.upgrade(cfg, "head")
 
 
+async def seed_default_superadmin() -> bool:
+    """Idempotently create the default platform superadmin from config."""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.core.security import hash_password
+    from app.models.tenant import User
+
+    settings = get_settings()
+    email = settings.superadmin_email.lower().strip()
+    if not email or not settings.superadmin_password:
+        logger.warning("SUPERADMIN_EMAIL or SUPERADMIN_PASSWORD not set; skipping superadmin seed.")
+        return False
+
+    factory = get_session_factory()
+    async with factory() as session:
+        existing = await session.execute(select(User).where(User.email == email))
+        user = existing.scalar_one_or_none()
+        if user is not None:
+            if not user.is_superadmin:
+                user.is_superadmin = True
+                await session.commit()
+            return False
+
+        admin = User(
+            email=email,
+            full_name=settings.superadmin_full_name,
+            password_hash=hash_password(settings.superadmin_password),
+            is_superadmin=True,
+            is_active=True,
+        )
+        session.add(admin)
+        await session.commit()
+        logger.info("Seeded default platform superadmin: %s", email)
+        return True
+
+
 async def bootstrap_database(run_migrations: bool = True) -> None:
-    """Ensure the database exists, extensions are installed, and migrations are at head."""
+    """Ensure the database exists, extensions are installed, migrations are at head, and superadmin exists."""
     await ensure_database_exists()
     if run_migrations:
         await asyncio.to_thread(run_alembic_upgrade_head)
+        try:
+            await seed_default_superadmin()
+        except Exception as exc:
+            logger.warning("Could not seed default superadmin (%s).", exc)
 
 
 if __name__ == "__main__":

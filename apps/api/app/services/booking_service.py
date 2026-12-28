@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, select
@@ -9,21 +10,27 @@ from app.core.cache import cache
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models.booking import Booking, Slot
+from app.services.fcm_service import send_fcm_push
+from app.services.whatsapp_service import send_whatsapp_template
 
 
-async def expire_stale_holds(session: AsyncSession, tenant_id: str, slot_id: str) -> None:
+def _generate_booking_code() -> str:
+    year = datetime.now(timezone.utc).year
+    suffix = secrets.token_hex(2).upper()
+    return f"DPS-{year}-{suffix}"
+
+
+async def expire_stale_holds(session: AsyncSession, tenant_id: str, slot_id: str | None = None) -> None:
     now = datetime.now(timezone.utc)
-    result = await session.execute(
-        select(Booking).where(
-            and_(
-                Booking.tenant_id == tenant_id,
-                Booking.slot_id == slot_id,
-                Booking.status == "HELD",
-                Booking.hold_expires_at.is_not(None),
-                Booking.hold_expires_at <= now,
-            )
-        )
-    )
+    conditions = [
+        Booking.tenant_id == tenant_id,
+        Booking.status == "HELD",
+        Booking.hold_expires_at.is_not(None),
+        Booking.hold_expires_at <= now,
+    ]
+    if slot_id is not None:
+        conditions.append(Booking.slot_id == slot_id)
+    result = await session.execute(select(Booking).where(and_(*conditions)))
     stale = result.scalars().all()
     for booking in stale:
         booking.status = "EXPIRED"
@@ -38,9 +45,12 @@ async def hold_slot(
     ground_id: str,
     slot_id: str,
     idempotency_key: str,
+    customer_name: str | None = None,
+    customer_phone: str | None = None,
+    team_name: str | None = None,
+    notes: str | None = None,
 ) -> Booking:
     """Atomically hold a slot using lock + idempotency + active-booking check."""
-    # 1. Idempotent replay check
     existing_idem = await session.execute(
         select(Booking).where(
             and_(Booking.tenant_id == tenant_id, Booking.idempotency_key == idempotency_key)
@@ -90,18 +100,29 @@ async def hold_slot(
             status="HELD",
             amount=float(slot.price),
             currency="INR",
+            booking_code=_generate_booking_code(),
+            customer_name=customer_name,
+            customer_phone=customer_phone,
+            team_name=team_name,
+            notes=notes,
             hold_expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl),
             idempotency_key=idempotency_key,
         )
         session.add(booking)
-        await session.commit()
+        await session.flush()
         await session.refresh(booking)
+        await session.commit()
         return booking
     finally:
         await cache.release_lock(lock_key)
 
 
-async def confirm_booking(session: AsyncSession, tenant_id: str, booking_id: str) -> Booking:
+async def confirm_booking(
+    session: AsyncSession,
+    tenant_id: str,
+    booking_id: str,
+    payment_ref: str | None = None,
+) -> Booking:
     res = await session.execute(
         select(Booking).where(and_(Booking.tenant_id == tenant_id, Booking.id == booking_id))
     )
@@ -111,7 +132,11 @@ async def confirm_booking(session: AsyncSession, tenant_id: str, booking_id: str
     if booking.status == "CONFIRMED":
         return booking
     if booking.status != "HELD":
-        raise AppError("INVALID_BOOKING_TRANSITION", f"Cannot confirm booking in status {booking.status}.", status_code=409)
+        raise AppError(
+            "INVALID_BOOKING_TRANSITION",
+            f"Cannot confirm booking in status {booking.status}.",
+            status_code=409,
+        )
 
     now = datetime.now(timezone.utc)
     if booking.hold_expires_at:
@@ -125,8 +150,29 @@ async def confirm_booking(session: AsyncSession, tenant_id: str, booking_id: str
 
     booking.status = "CONFIRMED"
     booking.confirmed_at = now
-    await session.commit()
+    booking.payment_ref = payment_ref or f"PAY-{secrets.token_hex(3).upper()}"
+    if not booking.booking_code:
+        booking.booking_code = _generate_booking_code()
+
+    # Record confirmation notifications (dry-run safe when credentials are unset)
+    await send_whatsapp_template(
+        session,
+        tenant_id,
+        booking.customer_phone,
+        "booking_confirmed_v1",
+        [booking.customer_name or "Player", booking.booking_code, f"INR {booking.amount}"],
+    )
+    await send_fcm_push(
+        session,
+        tenant_id,
+        None,
+        "Booking Confirmed",
+        f"Slot booking {booking.booking_code} is confirmed.",
+    )
+
+    await session.flush()
     await session.refresh(booking)
+    await session.commit()
     return booking
 
 
@@ -140,13 +186,17 @@ async def cancel_booking(session: AsyncSession, tenant_id: str, booking_id: str)
     if booking.status == "CANCELLED":
         return booking
     if booking.status not in ("HELD", "CONFIRMED"):
-        raise AppError("INVALID_BOOKING_TRANSITION", f"Cannot cancel booking in status {booking.status}.", status_code=409)
+        raise AppError(
+            "INVALID_BOOKING_TRANSITION",
+            f"Cannot cancel booking in status {booking.status}.",
+            status_code=409,
+        )
 
     was_confirmed = booking.status == "CONFIRMED"
     booking.status = "CANCELLED"
     booking.cancelled_at = datetime.now(timezone.utc)
-    # Refund hook stub — integrate Razorpay/Stripe refund job here
     booking.refund_status = "PENDING_REFUND_HOOK" if was_confirmed else "NOT_APPLICABLE"
-    await session.commit()
+    await session.flush()
     await session.refresh(booking)
+    await session.commit()
     return booking

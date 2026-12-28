@@ -32,6 +32,17 @@
 - Centralize HTTP/SSE calls inside `src/lib/api.ts`; never scatter raw `fetch()` URLs across components.
 - Handle free-tier cold starts gracefully (loading indicator + fallback mock preview mode if API is unreachable during local static preview).
 - Derive UI badges and formatted overs from shared helpers; never duplicate NRR or ball-by-ball math in JSX.
+- **Routing Standard (`react-router-dom`):** Every page MUST have its own dedicated URL route (`/live`, `/booking`, `/tournaments`, `/admin`, `/login`, `/register`). Never reuse a single tab/modal for authentication or major screens.
+- **List/Form UI Standard:** Every management screen MUST show the **data grid/list by default** with a top-right **`+ Add ...`** button that navigates to a dedicated `/new` form route (with a `← Back to List` button and auto-redirect back to the grid on save).
+
+### Mandatory Form Validation Standard (Zod Only — NO Native HTML5 Validation)
+- **Always add `noValidate` to every `<form>`.**
+- **Never rely on browser native validation** (`required`, `minLength`, `maxLength`, `min`, `max`, `pattern`, or native `type="email"` tooltips).
+- **Always validate with Zod** (`src/lib/schemas.ts`) using `validateForm(schema, values)`:
+  - Show inline `<span className="field-error">` messages directly below each invalid field.
+  - Highlight invalid inputs with `.input-error`.
+  - Clear a field's error as soon as the user corrects/resubmits.
+- Keep Zod validation rules aligned with backend Pydantic v2 constraints (and allow `.local` / dev emails for local testing).
 
 ## 3. React Native / Expo Conventions (`apps/mobile`)
 

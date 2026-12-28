@@ -4,6 +4,47 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class SurfaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=2, max_length=32, pattern=r"^[a-z0-9_]+$")
+    label: str = Field(min_length=2, max_length=80)
+
+
+class SurfaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=2, max_length=80)
+    is_active: bool = True
+
+
+class SurfaceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    tenant_id: str
+    code: str
+    label: str
+    is_active: bool
+
+
+class GroundCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=2, max_length=160)
+    location: str = Field(min_length=2, max_length=240)
+    surface: str = Field(default="ground", min_length=2, max_length=32, pattern=r"^[a-z0-9_]+$")
+    hourly_rate: float = Field(gt=0)
+    currency: str = Field(default="INR", max_length=8)
+    has_floodlights: bool = True
+
+
+class GroundUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=2, max_length=160)
+    location: str = Field(min_length=2, max_length=240)
+    surface: str = Field(min_length=2, max_length=32, pattern=r"^[a-z0-9_]+$")
+    hourly_rate: float = Field(gt=0)
+    has_floodlights: bool = True
+    is_published: bool = True
+
+
 class GroundOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -14,6 +55,16 @@ class GroundOut(BaseModel):
     hourly_rate: float
     currency: str
     has_floodlights: bool
+    is_published: bool = True
+
+
+class GenerateSlotsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    start_hour: int = Field(default=6, ge=0, le=22)
+    end_hour: int = Field(default=22, ge=1, le=24)
+    duration_hours: int = Field(default=2, ge=1, le=6)
+    price: float | None = Field(default=None, gt=0)
 
 
 class SlotOut(BaseModel):
@@ -24,6 +75,8 @@ class SlotOut(BaseModel):
     price: float
     is_available: bool
     active_booking_status: str | None = None
+    active_booking_id: str | None = None
+    active_booking_code: str | None = None
 
 
 class HoldBookingRequest(BaseModel):
@@ -31,6 +84,15 @@ class HoldBookingRequest(BaseModel):
     ground_id: str = Field(min_length=1)
     slot_id: str = Field(min_length=1)
     idempotency_key: str = Field(min_length=4, max_length=128)
+    customer_name: str | None = Field(default=None, max_length=160)
+    customer_phone: str | None = Field(default=None, max_length=32)
+    team_name: str | None = Field(default=None, max_length=140)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class ConfirmBookingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_ref: str | None = Field(default=None, max_length=120)
 
 
 class BookingOut(BaseModel):
@@ -43,6 +105,12 @@ class BookingOut(BaseModel):
     status: str
     amount: float
     currency: str
+    booking_code: str | None = None
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    team_name: str | None = None
+    notes: str | None = None
+    payment_ref: str | None = None
     hold_expires_at: datetime | None = None
     confirmed_at: datetime | None = None
     cancelled_at: datetime | None = None

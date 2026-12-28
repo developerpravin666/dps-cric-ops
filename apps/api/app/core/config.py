@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     cors_origins: str = "http://localhost:5173,http://localhost:8081"
 
-    database_url: str = "postgresql+asyncpg://cricops:cricops_local_dev@localhost:5432/cricops"
-    database_url_direct: str = "postgresql://cricops:cricops_local_dev@localhost:5432/cricops"
+    database_url: str = "postgresql+asyncpg://postgres:siddhi123456@localhost:5432/cricops"
+    database_url_direct: str = "postgresql://postgres:siddhi123456@localhost:5432/cricops"
     db_pool_size: int = 5
     db_max_overflow: int = 5
     auto_migrate_on_startup: bool | None = None
@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-only-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = Field(default=1440, ge=5, le=10080)
+
+    # Default platform superadmin (seeded automatically on first migration/bootstrap)
+    superadmin_email: str = "superadmin@cricops.local"
+    superadmin_password: str = "SuperAdmin@123!"
+    superadmin_full_name: str = "Platform Superadmin"
 
     booking_hold_ttl_minutes: int = Field(default=10, ge=1, le=60)
 

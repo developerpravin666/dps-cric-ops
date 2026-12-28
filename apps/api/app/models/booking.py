@@ -7,6 +7,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TenantScopedMixin, TimestampMixin, new_uuid
 
 
+class Surface(Base, TenantScopedMixin, TimestampMixin):
+    __tablename__ = "surfaces"
+    __table_args__ = (UniqueConstraint("tenant_id", "code", name="uq_surface_tenant_code"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    code: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class Ground(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "grounds"
 
@@ -52,5 +62,11 @@ class Booking(Base, TenantScopedMixin, TimestampMixin):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     refund_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    booking_code: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
+    customer_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    team_name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    payment_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reminder_24h_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     reminder_2h_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

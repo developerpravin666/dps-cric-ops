@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, func, select
@@ -11,8 +13,8 @@ from app.core.database import get_db
 from app.core.errors import AppError
 from app.models.scoring import BallEvent
 from app.models.tenant import Tenant
-from app.models.tournament import Match
-from app.schemas.scoring import BallEventInput
+from app.models.tournament import Match, Team, Tournament
+from app.schemas.scoring import BallEventInput, MatchCreateRequest
 from app.services.scoring_engine import compute_match_snapshot
 from app.services.sse_hub import sse_hub
 
@@ -58,6 +60,29 @@ def _match_rules(match: Match) -> dict:
     }
 
 
+def _enrich_snapshot(snapshot: dict, match: Match, team_names: dict[str, str]) -> dict:
+    snapshot["team_a_name"] = match.team_a_name or team_names.get(match.team_a_id, "Team A")
+    snapshot["team_b_name"] = match.team_b_name or team_names.get(match.team_b_id, "Team B")
+    snapshot["venue_name"] = match.venue_name
+    snapshot["toss_decision"] = match.toss_decision
+    snapshot["toss_winner_name"] = (
+        snapshot["team_a_name"]
+        if match.toss_winner_team_id == match.team_a_id
+        else (snapshot["team_b_name"] if match.toss_winner_team_id == match.team_b_id else None)
+    )
+    snapshot["round_label"] = match.round_label
+    return snapshot
+
+
+async def _team_name_map(session: AsyncSession, tenant_id: str, team_ids: list[str]) -> dict[str, str]:
+    if not team_ids:
+        return {}
+    res = await session.execute(
+        select(Team).where(and_(Team.tenant_id == tenant_id, Team.id.in_(team_ids)))
+    )
+    return {t.id: t.name for t in res.scalars().all()}
+
+
 async def _rebuild_and_broadcast(session: AsyncSession, match: Match) -> dict:
     ev_res = await session.execute(
         select(BallEvent)
@@ -66,9 +91,123 @@ async def _rebuild_and_broadcast(session: AsyncSession, match: Match) -> dict:
     )
     events = [_event_to_dict(e) for e in ev_res.scalars().all()]
     snapshot = compute_match_snapshot(match.id, _match_rules(match), events)
+    team_names = await _team_name_map(session, match.tenant_id, [match.team_a_id, match.team_b_id])
+    _enrich_snapshot(snapshot, match, team_names)
     await cache.set_json(f"match:snapshot:{match.id}", snapshot, ttl_seconds=10)
     await sse_hub.publish(match.id, snapshot)
     return snapshot
+
+
+@router.get("/public/{tenant_slug}/matches")
+async def list_public_matches(
+    tenant: Tenant = Depends(resolve_public_tenant),
+    session: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    res = await session.execute(
+        select(Match)
+        .where(Match.tenant_id == tenant.id)
+        .order_by(Match.created_at.desc())
+        .limit(50)
+    )
+    matches = res.scalars().all()
+    team_ids = list({tid for m in matches for tid in (m.team_a_id, m.team_b_id)})
+    names = await _team_name_map(session, tenant.id, team_ids)
+    return [
+        {
+            "id": m.id,
+            "team_a_name": m.team_a_name or names.get(m.team_a_id, "Team A"),
+            "team_b_name": m.team_b_name or names.get(m.team_b_id, "Team B"),
+            "venue_name": m.venue_name,
+            "status": m.status,
+            "match_format": m.match_format,
+            "overs_per_innings": m.overs_per_innings,
+            "balls_per_over": m.balls_per_over,
+            "players_per_side": m.players_per_side,
+            "round_label": m.round_label,
+            "result_text": m.result_text,
+            "scheduled_at": m.scheduled_at,
+        }
+        for m in matches
+    ]
+
+
+@router.post("/matches", status_code=201)
+async def create_match(
+    payload: MatchCreateRequest,
+    ctx: AuthContext = Depends(require_roles("tenant_owner", "tenant_admin", "scorer", "umpire")),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    # Ensure a tournament container exists for teams when creating a quick/friendly match
+    tournament_id = payload.tournament_id
+    if not tournament_id:
+        t_res = await session.execute(
+            select(Tournament).where(Tournament.tenant_id == ctx.tenant_id).limit(1)
+        )
+        t = t_res.scalar_one_or_none()
+        if t is None:
+            t = Tournament(
+                tenant_id=ctx.tenant_id,
+                name="Quick Matches",
+                format="round_robin",
+                match_format=payload.match_format,
+                overs_per_innings=payload.overs_per_innings,
+                balls_per_over=payload.balls_per_over,
+                players_per_side=payload.players_per_side,
+            )
+            session.add(t)
+            await session.flush()
+        tournament_id = t.id
+
+    team_a = Team(
+        tenant_id=ctx.tenant_id,
+        tournament_id=tournament_id,
+        name=payload.team_a_name,
+        short_code=payload.team_a_name[:3].upper(),
+    )
+    team_b = Team(
+        tenant_id=ctx.tenant_id,
+        tournament_id=tournament_id,
+        name=payload.team_b_name,
+        short_code=payload.team_b_name[:3].upper(),
+    )
+    session.add_all([team_a, team_b])
+    await session.flush()
+
+    toss_winner_id = team_a.id if payload.toss_winner == "team_a" else team_b.id
+    batting_first_id = (
+        toss_winner_id
+        if payload.toss_decision == "bat"
+        else (team_b.id if toss_winner_id == team_a.id else team_a.id)
+    )
+
+    match = Match(
+        tenant_id=ctx.tenant_id,
+        tournament_id=tournament_id,
+        ground_id=payload.ground_id,
+        team_a_id=team_a.id,
+        team_b_id=team_b.id,
+        team_a_name=payload.team_a_name,
+        team_b_name=payload.team_b_name,
+        venue_name=payload.venue_name,
+        scheduled_at=datetime.now(timezone.utc),
+        status="LIVE",
+        match_format=payload.match_format,
+        overs_per_innings=payload.overs_per_innings,
+        balls_per_over=payload.balls_per_over,
+        players_per_side=payload.players_per_side,
+        allow_consecutive_overs=payload.allow_consecutive_overs,
+        free_hit_on_no_ball=payload.free_hit_on_no_ball,
+        round_label=payload.round_label,
+        toss_winner_team_id=toss_winner_id,
+        toss_decision=payload.toss_decision,
+        batting_first_team_id=batting_first_id,
+    )
+    session.add(match)
+    await session.flush()
+    await session.refresh(match)
+    snapshot = await _rebuild_and_broadcast(session, match)
+    await session.commit()
+    return {"id": match.id, "snapshot": snapshot}
 
 
 @router.get("/public/{tenant_slug}/matches/{match_id}/snapshot")
@@ -87,6 +226,21 @@ async def get_public_snapshot(
     if match is None:
         raise AppError("MATCH_NOT_FOUND", "Match not found.", status_code=404)
     return await _rebuild_and_broadcast(session, match)
+
+
+@router.get("/public/{tenant_slug}/matches/{match_id}/events")
+async def list_public_match_events(
+    match_id: str,
+    tenant: Tenant = Depends(resolve_public_tenant),
+    session: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    ev_res = await session.execute(
+        select(BallEvent)
+        .where(and_(BallEvent.tenant_id == tenant.id, BallEvent.match_id == match_id))
+        .order_by(BallEvent.sequence_no.desc())
+        .limit(120)
+    )
+    return [_event_to_dict(e) for e in ev_res.scalars().all()]
 
 
 @router.get("/matches/{match_id}/stream")
@@ -108,7 +262,6 @@ async def append_ball_event(
     if match is None:
         raise AppError("MATCH_NOT_FOUND", "Match not found.", status_code=404)
 
-    # Idempotent replay check for offline mobile scorer queue
     existing_res = await session.execute(
         select(BallEvent).where(
             and_(
@@ -158,7 +311,6 @@ async def append_ball_event(
     session.add(ev)
     await session.flush()
 
-    # Validate replay before committing so illegal events never corrupt the stream
     ev_res = await session.execute(
         select(BallEvent)
         .where(and_(BallEvent.tenant_id == ctx.tenant_id, BallEvent.match_id == match_id))
@@ -166,6 +318,8 @@ async def append_ball_event(
     )
     events = [_event_to_dict(e) for e in ev_res.scalars().all()]
     snapshot = compute_match_snapshot(match.id, _match_rules(match), events)
+    team_names = await _team_name_map(session, ctx.tenant_id, [match.team_a_id, match.team_b_id])
+    _enrich_snapshot(snapshot, match, team_names)
 
     match.status = snapshot["status"]
     match.result_text = snapshot["result_text"]
@@ -204,7 +358,8 @@ async def undo_last_ball(
     last_event = last_res.scalar_one_or_none()
     if last_event is not None:
         last_event.is_voided = True
-        await session.commit()
+        await session.flush()
 
     snapshot = await _rebuild_and_broadcast(session, match)
+    await session.commit()
     return {"undone_event_id": last_event.id if last_event else None, "snapshot": snapshot}

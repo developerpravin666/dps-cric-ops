@@ -31,6 +31,18 @@ class Team(Base, TenantScopedMixin, TimestampMixin):
     short_code: Mapped[str] = mapped_column(String(10), nullable=False)
 
 
+class Player(Base, TenantScopedMixin, TimestampMixin):
+    __tablename__ = "players"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    team_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("teams.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    full_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    jersey_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    role: Mapped[str] = mapped_column(String(32), default="all_rounder", nullable=False)
+
+
 class Match(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "matches"
 
@@ -43,6 +55,9 @@ class Match(Base, TenantScopedMixin, TimestampMixin):
     )
     team_a_id: Mapped[str] = mapped_column(String(36), ForeignKey("teams.id", ondelete="RESTRICT"), nullable=False)
     team_b_id: Mapped[str] = mapped_column(String(36), ForeignKey("teams.id", ondelete="RESTRICT"), nullable=False)
+    team_a_name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    team_b_name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    venue_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="SCHEDULED", index=True, nullable=False)
     match_format: Mapped[str] = mapped_column(String(24), default="T20", nullable=False)
@@ -54,5 +69,8 @@ class Match(Base, TenantScopedMixin, TimestampMixin):
     round_label: Mapped[str] = mapped_column(String(64), default="League", nullable=False)
     toss_winner_team_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     toss_decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    batting_first_team_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     winner_team_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     result_text: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    player_of_the_match: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    match_notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
