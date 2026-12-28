@@ -167,7 +167,7 @@ def compute_match_snapshot(
         inn_num = int(ev.get("innings_number", current_innings_num))
         inn = get_innings(inn_num)
         current_innings_num = max(current_innings_num, inn_num)
-        if match_status == "SCHEDULED":
+        if match_status in ("SCHEDULED", "INNINGS_BREAK"):
             match_status = "LIVE"
 
         striker_id = ev.get("striker_id")
@@ -197,6 +197,8 @@ def compute_match_snapshot(
                     status_code=400,
                 )
             inn.current_bowler_id = bowler_id
+            if inn.needs_next_bowler:
+                inn.current_over_balls = []
             inn.needs_next_bowler = False
             _get_bowler(inn, bowler_id)
             continue
@@ -210,8 +212,16 @@ def compute_match_snapshot(
 
         if ev_type == "END_INNINGS":
             inn.is_complete = True
+            inn.needs_next_batter = False
+            inn.needs_next_bowler = False
             if inn_num == 1:
                 match_status = "INNINGS_BREAK"
+                get_innings(2)
+                current_innings_num = 2
+            elif inn_num == 3:
+                match_status = "INNINGS_BREAK"
+                get_innings(4)
+                current_innings_num = 4
             continue
 
         if ev_type == "START_SUPER_OVER":
@@ -219,6 +229,19 @@ def compute_match_snapshot(
             current_innings_num = 3
             get_innings(3)
             continue
+
+        if ev_type in ("DELIVERY", "RETIRE_HURT", "SWAP_STRIKE") and (
+            inn.is_complete or match_status == "COMPLETED"
+        ):
+            raise AppError(
+                code="INNINGS_COMPLETE",
+                message=(
+                    "Match is already completed. No more deliveries can be scored."
+                    if match_status == "COMPLETED"
+                    else f"Innings {inn_num} is already complete. No more deliveries can be scored."
+                ),
+                status_code=400,
+            )
 
         if ev_type == "RETIRE_HURT":
             dismissed_id = ev.get("dismissed_batter_id") or striker_id
@@ -253,6 +276,10 @@ def compute_match_snapshot(
         if inn.needs_next_bowler:
             inn.current_over_balls = []
             inn.needs_next_bowler = False
+
+        # Once a delivery arrives with both crease batters set, clear the pending new-batter prompt
+        if inn.needs_next_batter and striker_id and non_striker_id:
+            inn.needs_next_batter = False
 
         inn.striker_id = striker_id
         inn.non_striker_id = non_striker_id
@@ -414,8 +441,15 @@ def compute_match_snapshot(
         if inn.wickets >= (inn.players_per_side - 1) or inn.legal_balls >= max_balls:
             inn.is_complete = True
             inn.needs_next_batter = False
+            inn.needs_next_bowler = False
             if inn_num == 1:
                 match_status = "INNINGS_BREAK"
+                get_innings(2)
+                current_innings_num = 2
+            elif inn_num == 3:
+                match_status = "INNINGS_BREAK"
+                get_innings(4)
+                current_innings_num = 4
 
         if inn.target is not None and inn.runs >= inn.target:
             inn.is_complete = True

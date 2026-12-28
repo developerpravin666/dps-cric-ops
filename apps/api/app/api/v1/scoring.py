@@ -364,7 +364,7 @@ async def list_public_match_events(
         select(BallEvent)
         .where(and_(BallEvent.tenant_id == tenant.id, BallEvent.match_id == match_id))
         .order_by(BallEvent.sequence_no.desc())
-        .limit(120)
+        .limit(1000)
     )
     return [_event_to_dict(e) for e in ev_res.scalars().all()]
 

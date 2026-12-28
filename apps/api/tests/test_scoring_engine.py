@@ -123,6 +123,56 @@ def test_over_completion_and_consecutive_bowler_guard() -> None:
     assert exc.value.code == "CONSECUTIVE_OVER_NOT_ALLOWED"
 
 
+def test_change_bowler_after_over_clears_over_balls_and_allows_scoring() -> None:
+    rules = {"overs_per_innings": 5, "balls_per_over": 6, "players_per_side": 11, "allow_consecutive_overs": False}
+    events = [_ev(i, runs_off_bat=1 if i == 1 else 0, bowler="B1") for i in range(1, 7)]
+    # Select new bowler B2 via CHANGE_BOWLER event (matches web modal)
+    events.append(
+        _ev(7, event_type="CHANGE_BOWLER", striker="A2", non_striker="A1", bowler="B2")
+    )
+    snap_after_change = compute_match_snapshot("m1", rules, events)
+    inn = snap_after_change["innings"][0]
+    assert inn["needs_next_bowler"] is False
+    assert inn["current_bowler_id"] == "B2"
+    assert inn["current_over_balls"] == []
+
+    # Score first ball of over 2 with B2
+    events.append(_ev(8, striker="A2", non_striker="A1", bowler="B2", runs_off_bat=4))
+    snap_over2 = compute_match_snapshot("m1", rules, events)
+    inn2 = snap_over2["innings"][0]
+    assert inn2["overs_display"] == "1.1"
+    assert inn2["runs"] == 5
+    assert len(inn2["current_over_balls"]) == 1
+    assert inn2["current_over_balls"][0]["label"] == "4"
+    assert inn2["current_bowler_id"] == "B2"
+
+
+def test_wicket_then_next_ball_clears_needs_next_batter_flag() -> None:
+    rules = {"overs_per_innings": 5, "balls_per_over": 6, "players_per_side": 11}
+    events = [
+        _ev(
+            1,
+            striker="A1",
+            non_striker="A2",
+            bowler="B1",
+            is_wicket=True,
+            dismissal_type="BOWLED",
+            dismissed_batter_id="A1",
+            next_batter_id=None,
+        ),
+    ]
+    snap_after_wkt = compute_match_snapshot("m1", rules, events)
+    assert snap_after_wkt["innings"][0]["needs_next_batter"] is True
+
+    # Next delivery arrives with the newly chosen batter A3 at the crease
+    events.append(_ev(2, striker="A3", non_striker="A2", bowler="B1", runs_off_bat=1))
+    snap_next = compute_match_snapshot("m1", rules, events)
+    inn = snap_next["innings"][0]
+    assert inn["needs_next_batter"] is False
+    assert inn["runs"] == 1
+    assert inn["wickets"] == 1
+
+
 def test_undo_and_edit_previous_ball_recompute_cleanly() -> None:
     rules = {"overs_per_innings": 20, "balls_per_over": 6, "players_per_side": 11}
     events = [
@@ -156,3 +206,62 @@ def test_dls_revised_target_chase_and_box_cricket_format() -> None:
     assert snap["result_text"] == "Won by 5 wickets"
     assert snap["innings"][1]["target"] == 10
     assert snap["innings"][1]["overs_display"] == "0.2"
+
+
+def test_overs_completed_auto_ends_innings_and_starts_second() -> None:
+    rules = {"match_format": "CUSTOM", "overs_per_innings": 1, "balls_per_over": 6, "players_per_side": 11}
+    events = [_ev(i, innings_number=1, runs_off_bat=2 if i == 1 else 1, bowler="B1") for i in range(1, 7)]
+    snap = compute_match_snapshot("m1", rules, events)
+
+    inn1 = snap["innings"][0]
+    inn2 = snap["innings"][1]
+    assert inn1["is_complete"] is True
+    assert inn1["needs_next_bowler"] is False
+    assert inn1["runs"] == 7
+    assert snap["status"] == "INNINGS_BREAK"
+    assert snap["current_innings"] == 2
+    assert inn2["innings_number"] == 2
+    assert inn2["target"] == 8
+    assert inn2["legal_balls"] == 0
+
+    # First ball of 2nd innings resumes status to LIVE
+    snap2 = compute_match_snapshot(
+        "m1",
+        rules,
+        events + [_ev(7, innings_number=2, striker="B1", non_striker="B2", bowler="A1", runs_off_bat=4)],
+    )
+    assert snap2["status"] == "LIVE"
+    assert snap2["current_innings"] == 2
+    assert snap2["innings"][1]["runs"] == 4
+    assert snap2["innings"][1]["required_runs"] == 4
+
+
+def test_cannot_score_after_innings_or_match_complete() -> None:
+    rules = {"match_format": "CUSTOM", "overs_per_innings": 1, "balls_per_over": 6, "players_per_side": 11}
+    inn1_events = [_ev(i, innings_number=1, runs_off_bat=1, bowler="B1") for i in range(1, 7)]
+
+    # Trying to bowl a 7th ball in completed innings 1 must fail
+    with pytest.raises(AppError) as exc1:
+        compute_match_snapshot(
+            "m1",
+            rules,
+            inn1_events + [_ev(7, innings_number=1, striker="A2", non_striker="A1", bowler="B2", runs_off_bat=4)],
+        )
+    assert exc1.value.code == "INNINGS_COMPLETE"
+
+    # Chasing down the target in innings 2 completes the match
+    chase_events = inn1_events + [
+        _ev(7, innings_number=2, striker="B1", non_striker="B2", bowler="A1", runs_off_bat=6),
+        _ev(8, innings_number=2, striker="B1", non_striker="B2", bowler="A1", runs_off_bat=4),
+    ]
+    snap_done = compute_match_snapshot("m1", rules, chase_events)
+    assert snap_done["status"] == "COMPLETED"
+
+    # Any further delivery after match completion must fail
+    with pytest.raises(AppError) as exc2:
+        compute_match_snapshot(
+            "m1",
+            rules,
+            chase_events + [_ev(9, innings_number=2, striker="B1", non_striker="B2", bowler="A1", runs_off_bat=1)],
+        )
+    assert exc2.value.code == "INNINGS_COMPLETE"

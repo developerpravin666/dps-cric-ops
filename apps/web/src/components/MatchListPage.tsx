@@ -120,6 +120,13 @@ export function MatchListPage({ session, onRequireAuth }: Props) {
                     <button
                       type="button"
                       className="ball-edit-btn"
+                      onClick={() => navigate(`/matches/${m.id}/details`)}
+                    >
+                      View Details
+                    </button>
+                    <button
+                      type="button"
+                      className="ball-edit-btn"
                       style={{ color: "var(--accent)" }}
                       onClick={() => navigate(`/live?match=${m.id}`)}
                     >

@@ -5,6 +5,7 @@ import { BookingFormPage } from "./components/BookingFormPage";
 import { BookingListPage } from "./components/BookingListPage";
 import { LiveScorecardPage } from "./components/LiveScorecardPage";
 import { LoginPage } from "./components/LoginPage";
+import { MatchDetailsPage } from "./components/MatchDetailsPage";
 import { MatchFormPage } from "./components/MatchFormPage";
 import { MatchListPage } from "./components/MatchListPage";
 import { PlayerFormPage } from "./components/PlayerFormPage";
@@ -172,6 +173,10 @@ function AppRoutes() {
             <Route
               path="/matches/:id/edit"
               element={<MatchFormPage session={session} onRequireAuth={goToLogin} />}
+            />
+            <Route
+              path="/matches/:id/details"
+              element={<MatchDetailsPage session={session} />}
             />
             <Route
               path="/teams"
