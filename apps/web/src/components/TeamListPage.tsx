@@ -141,12 +141,11 @@ export function TeamListPage({ session, onRequireAuth }: Props) {
             No teams yet. Click <strong>+ Add Team</strong> to create one.
           </p>
         ) : (
-          <table>
+          <table className="compact-table">
             <thead>
               <tr>
                 <th>Code</th>
-                <th>Team Name</th>
-                <th>Tournament</th>
+                <th>Team</th>
                 <th>Players</th>
                 <th>Actions</th>
               </tr>
@@ -157,36 +156,45 @@ export function TeamListPage({ session, onRequireAuth }: Props) {
                   <td>
                     <span className="role-pill">{t.short_code}</span>
                   </td>
-                  <td><strong>{t.name}</strong></td>
-                  <td style={{ color: "var(--muted)" }}>{t.tournament_name || "—"}</td>
-                  <td>{t.player_count}</td>
-                  <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="ball-edit-btn"
-                      onClick={() => navigate(`/players`)}
-                    >
-                      View Players
-                    </button>
-                    {canEdit && (
+                  <td>
+                    <strong>{t.name}</strong>
+                    <div className="cell-sub">{t.tournament_name || "General"}</div>
+                  </td>
+                  <td><strong>{t.player_count}</strong></td>
+                  <td>
+                    <div className="action-icons">
                       <button
                         type="button"
-                        className="ball-edit-btn"
-                        onClick={() => navigate(`/teams/${t.id}/edit`)}
+                        className="icon-action-btn"
+                        title="View Players"
+                        aria-label="View Players"
+                        onClick={() => navigate(`/players`)}
                       >
-                        Edit
+                        👥
                       </button>
-                    )}
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        className="ball-edit-btn"
-                        style={{ color: "var(--danger)" }}
-                        onClick={() => setDeleteTarget(t)}
-                      >
-                        Delete
-                      </button>
-                    )}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="icon-action-btn"
+                          title="Edit Team"
+                          aria-label="Edit Team"
+                          onClick={() => navigate(`/teams/${t.id}/edit`)}
+                        >
+                          ✏️
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="icon-action-btn danger"
+                          title="Delete Team"
+                          aria-label="Delete Team"
+                          onClick={() => setDeleteTarget(t)}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

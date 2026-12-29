@@ -7,7 +7,9 @@ import {
   type AuthSession,
 } from "../lib/api";
 import { ballEventSchema, createMatchSchema, parseOrThrow } from "../lib/schemas";
+import { exportMatchReportPdf } from "../lib/exportMatchPdf";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { StumpsSummaryCard } from "./StumpsSummaryCard";
 
 interface MatchSummary {
   id: string;
@@ -1288,78 +1290,40 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
 
       {/* SUBTAB 2B: STUMPS BROADCAST MATCH SUMMARY */}
       {subTab === "summary" && snapshot && (
-        <div className="stumps-summary-card">
-          <div className="stumps-summary-header">
-            <span className="live-pill">
-              MATCH SUMMARY • {snapshot.rules.match_format}
-            </span>
-            <h3 style={{ margin: "8px 0 2px" }}>
-              {snapshot.team_a_name} vs {snapshot.team_b_name}
-            </h3>
-            <div style={{ fontSize: "0.84rem", color: "var(--muted)" }}>
-              {snapshot.venue_name || "Home Ground"}
-              {snapshot.result_text ? ` • ${snapshot.result_text}` : ` • ${snapshot.status}`}
-            </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", width: "100%" }}>
+            <button
+              type="button"
+              className="pad-btn"
+              onClick={() => {
+                const ok = exportMatchReportPdf({
+                  snapshot,
+                  getTeamName: (innNum) => {
+                    const odd = innNum % 2 === 1;
+                    if (matchTeams) {
+                      const aFirst = matchTeams.batting_first_team_id === matchTeams.team_a_id;
+                      return (odd ? aFirst : !aFirst) ? matchTeams.team_a_name : matchTeams.team_b_name;
+                    }
+                    return odd ? snapshot.team_a_name || "Team A" : snapshot.team_b_name || "Team B";
+                  },
+                });
+                if (!ok) setErrorMsg("Please allow pop-ups in your browser to export the PDF match report.");
+              }}
+            >
+              Export PDF
+            </button>
           </div>
-
-          <div className="grid-2" style={{ marginTop: 14 }}>
-            {snapshot.innings.map((inn) => {
-              const topBatters = [...inn.batters]
-                .sort((a, b) => b.runs - a.runs || a.balls - b.balls)
-                .slice(0, 3);
-              const topBowlers = [...inn.bowlers]
-                .sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)
-                .slice(0, 3);
-              return (
-                <div key={inn.innings_number} className="stumps-summary-inn">
-                  <div className="row-between" style={{ marginBottom: 10 }}>
-                    <strong>Innings {inn.innings_number}</strong>
-                    <span className="stumps-summary-score">
-                      {inn.runs}/{inn.wickets}{" "}
-                      <span style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                        ({inn.overs_display})
-                      </span>
-                    </span>
-                  </div>
-                  <div className="stumps-summary-section">TOP BATTERS</div>
-                  {topBatters.length === 0 ? (
-                    <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>No runs yet.</div>
-                  ) : (
-                    topBatters.map((b) => (
-                      <div key={b.player_id} className="stumps-summary-row">
-                        <span>
-                          {b.player_id}
-                          {!b.is_out ? "*" : ""}
-                        </span>
-                        <strong>
-                          {b.runs} ({b.balls})
-                        </strong>
-                      </div>
-                    ))
-                  )}
-                  <div className="stumps-summary-section" style={{ marginTop: 10 }}>
-                    TOP BOWLERS
-                  </div>
-                  {topBowlers.length === 0 ? (
-                    <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>No wickets yet.</div>
-                  ) : (
-                    topBowlers.map((bw) => (
-                      <div key={bw.player_id} className="stumps-summary-row">
-                        <span>{bw.player_id}</span>
-                        <strong>
-                          {bw.wickets}-{bw.runs} ({bw.overs_display})
-                        </strong>
-                      </div>
-                    ))
-                  )}
-                  <div className="stumps-summary-extras">
-                    Extras: {inn.extras.total} (wd {inn.extras.wides}, nb {inn.extras.no_balls}, b{" "}
-                    {inn.extras.byes}, lb {inn.extras.leg_byes})
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <StumpsSummaryCard
+            snapshot={snapshot}
+            getTeamName={(innNum) => {
+              const odd = innNum % 2 === 1;
+              if (matchTeams) {
+                const aFirst = matchTeams.batting_first_team_id === matchTeams.team_a_id;
+                return (odd ? aFirst : !aFirst) ? matchTeams.team_a_name : matchTeams.team_b_name;
+              }
+              return odd ? snapshot.team_a_name || "Team A" : snapshot.team_b_name || "Team B";
+            }}
+          />
         </div>
       )}
 

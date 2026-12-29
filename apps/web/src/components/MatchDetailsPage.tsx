@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiRequest, DEFAULT_TENANT_SLUG, type AuthSession } from "../lib/api";
+import { exportMatchReportPdf, type PdfBowlerExtras } from "../lib/exportMatchPdf";
+import { StumpsSummaryCard } from "./StumpsSummaryCard";
 
 interface BatterLine {
   player_id: string;
@@ -97,13 +99,17 @@ interface BallEventRecord {
   dismissed_batter_id: string | null;
   fielder_id: string | null;
   replaces_event_id?: string | null;
+  commentary?: string | null;
   is_voided: boolean;
 }
 
 interface OverGroup {
   innings_number: number;
   over_number: number;
+  overs_label?: string;
   bowler_id: string;
+  bowler_figures?: string;
+  batters_line?: { name: string; score: string }[];
   runs_in_over: number;
   wickets_in_over: number;
   score_after: string;
@@ -243,21 +249,45 @@ export function MatchDetailsPage({ session }: Props) {
     return sorted[0] && sorted[0].pts > 0 ? sorted[0] : null;
   }, [snapshot]);
 
-  // Over-by-over breakdown computed chronologically from active deliveries
-  const oversByInnings = useMemo(() => {
+  // Over-by-over breakdown & per-bowler 0s/4s/6s computed chronologically from active deliveries
+  const { oversByInnings, bowlerExtrasByInnings } = useMemo(() => {
     const ballsPerOver = snapshot?.rules.balls_per_over || 6;
     const superseded = new Set(
       events.filter((e) => e.replaces_event_id && !e.is_voided).map((e) => e.replaces_event_id!)
     );
     const activeChron = [...events]
-      .filter((e) => !e.is_voided && !superseded.has(e.id) && ["DELIVERY", "EDIT"].includes(e.event_type))
+      .filter(
+        (e) =>
+          !e.is_voided && !superseded.has(e.id) && ["DELIVERY", "EDIT"].includes(e.event_type)
+      )
       .sort((a, b) => a.sequence_no - b.sequence_no);
 
     const map = new Map<number, OverGroup[]>();
-    const tracker = new Map<number, { legal: number; runs: number; wkts: number; current: OverGroup | null }>();
+    const bxMap = new Map<number, Map<string, PdfBowlerExtras>>();
+    const tracker = new Map<
+      number,
+      {
+        legal: number;
+        runs: number;
+        wkts: number;
+        current: OverGroup | null;
+        batStats: Map<string, { runs: number; balls: number }>;
+        bowlStats: Map<
+          string,
+          { legal: number; maidens: number; runs: number; wkts: number; ovRuns: number; ovLegal: number }
+        >;
+      }
+    >();
 
     for (const ev of activeChron) {
-      const t = tracker.get(ev.innings_number) || { legal: 0, runs: 0, wkts: 0, current: null };
+      const t = tracker.get(ev.innings_number) || {
+        legal: 0,
+        runs: 0,
+        wkts: 0,
+        current: null,
+        batStats: new Map(),
+        bowlStats: new Map(),
+      };
       const disp = ballDisplay(ev);
       const overNum = Math.floor(t.legal / ballsPerOver) + 1;
 
@@ -265,7 +295,10 @@ export function MatchDetailsPage({ session }: Props) {
         t.current = {
           innings_number: ev.innings_number,
           over_number: overNum,
+          overs_label: String(overNum),
           bowler_id: ev.bowler_id,
+          bowler_figures: "0.0 - 0 - 0 - 0",
+          batters_line: [],
           runs_in_over: 0,
           wickets_in_over: 0,
           score_after: "0/0",
@@ -276,6 +309,63 @@ export function MatchDetailsPage({ session }: Props) {
         map.set(ev.innings_number, arr);
       }
 
+      // Per-bowler 0s/4s/6s
+      const innBx = bxMap.get(ev.innings_number) || new Map<string, PdfBowlerExtras>();
+      const bStatEx = innBx.get(ev.bowler_id) || { zeros: 0, fours: 0, sixes: 0 };
+      if (disp.isLegal && disp.runs === 0 && disp.kind !== "wicket") bStatEx.zeros += 1;
+      if (ev.runs_off_bat === 4) bStatEx.fours += 1;
+      if (ev.runs_off_bat === 6) bStatEx.sixes += 1;
+      innBx.set(ev.bowler_id, bStatEx);
+      bxMap.set(ev.innings_number, innBx);
+
+      // Cumulative batter stats
+      const bs = t.batStats.get(ev.striker_id) || { runs: 0, balls: 0 };
+      if (ev.extra_type !== "WIDE" && ev.extra_type !== "PENALTY") {
+        bs.balls += 1;
+      }
+      if (ev.extra_type === "NONE" || ev.extra_type === "NO_BALL") {
+        bs.runs += ev.runs_off_bat + (ev.overthrow_runs || 0);
+      }
+      t.batStats.set(ev.striker_id, bs);
+      if (!t.batStats.has(ev.non_striker_id)) {
+        t.batStats.set(ev.non_striker_id, { runs: 0, balls: 0 });
+      }
+
+      // Cumulative bowler stats
+      const bw = t.bowlStats.get(ev.bowler_id) || {
+        legal: 0,
+        maidens: 0,
+        runs: 0,
+        wkts: 0,
+        ovRuns: 0,
+        ovLegal: 0,
+      };
+      const bowlRuns =
+        ev.extra_type === "BYE" || ev.extra_type === "LEG_BYE" || ev.extra_type === "PENALTY"
+          ? 0
+          : ev.extra_type === "NO_BALL"
+          ? (ev.commentary === "ZERO_RUN" ? 0 : 1) + ev.runs_off_bat + (ev.overthrow_runs || 0)
+          : disp.runs;
+      bw.runs += bowlRuns;
+      bw.ovRuns += bowlRuns;
+      if (disp.isLegal) {
+        bw.legal += 1;
+        bw.ovLegal += 1;
+      }
+      if (
+        ev.is_wicket &&
+        ev.dismissal_type &&
+        ["BOWLED", "CAUGHT", "LBW", "STUMPED", "HIT_WICKET"].includes(ev.dismissal_type)
+      ) {
+        bw.wkts += 1;
+      }
+      if (disp.isLegal && bw.ovLegal === ballsPerOver) {
+        if (bw.ovRuns === 0) bw.maidens += 1;
+        bw.ovRuns = 0;
+        bw.ovLegal = 0;
+      }
+      t.bowlStats.set(ev.bowler_id, bw);
+
       t.runs += disp.runs;
       t.current.runs_in_over += disp.runs;
       if (disp.kind === "wicket") {
@@ -283,12 +373,23 @@ export function MatchDetailsPage({ session }: Props) {
         t.current.wickets_in_over += 1;
       }
       if (disp.isLegal) t.legal += 1;
+
+      const overRem = t.legal % ballsPerOver;
+      const fullOvers = Math.floor(t.legal / ballsPerOver);
+      t.current.overs_label = overRem === 0 ? String(fullOvers) : `${fullOvers}.${overRem}`;
       t.current.score_after = `${t.runs}/${t.wkts}`;
+      t.current.bowler_figures = `${Math.floor(bw.legal / ballsPerOver)}.${bw.legal % ballsPerOver} - ${bw.maidens} - ${bw.runs} - ${bw.wkts}`;
+
+      const ns = t.batStats.get(ev.non_striker_id) || { runs: 0, balls: 0 };
+      t.current.batters_line = [
+        { name: ev.striker_id, score: `${bs.runs}(${bs.balls})` },
+        { name: ev.non_striker_id, score: `${ns.runs}(${ns.balls})` },
+      ];
       t.current.balls.push({ id: ev.id, label: disp.label, kind: disp.kind });
       tracker.set(ev.innings_number, t);
     }
 
-    return map;
+    return { oversByInnings: map, bowlerExtrasByInnings: bxMap };
   }, [events, snapshot]);
 
   return (
@@ -328,13 +429,35 @@ export function MatchDetailsPage({ session }: Props) {
           </button>
         </div>
         {id && (
-          <button
-            type="button"
-            className="pad-btn primary"
-            onClick={() => navigate(`/live?match=${id}`)}
-          >
-            {snapshot?.status === "COMPLETED" ? "Open Match" : "Live Scorer"}
-          </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {snapshot && (
+              <button
+                type="button"
+                className="pad-btn"
+                onClick={() => {
+                  const ok = exportMatchReportPdf({
+                    snapshot,
+                    getTeamName: getTeamNameForInnings,
+                    oversByInnings,
+                    bowlerExtrasByInnings,
+                    mvpName: mvp ? mvp.name : null,
+                  });
+                  if (!ok) {
+                    setErr("Please allow pop-ups in your browser to export the PDF match report.");
+                  }
+                }}
+              >
+                Export PDF
+              </button>
+            )}
+            <button
+              type="button"
+              className="pad-btn primary"
+              onClick={() => navigate(`/live?match=${id}`)}
+            >
+              {snapshot?.status === "COMPLETED" ? "Open Match" : "Live Scorer"}
+            </button>
+          </div>
         )}
       </div>
 
@@ -380,12 +503,13 @@ export function MatchDetailsPage({ session }: Props) {
 
           {/* TAB 1: STUMPS MATCH SUMMARY */}
           {tab === "summary" && (
-            <div className="stumps-summary-card">
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <StumpsSummaryCard
+                snapshot={snapshot}
+                getTeamName={getTeamNameForInnings}
+              />
               {mvp && (
-                <div
-                  className="alert success row-between"
-                  style={{ marginBottom: 14, borderWidth: 1 }}
-                >
+                <div className="alert success row-between" style={{ width: "100%", margin: 0 }}>
                   <span>
                     🏆 <strong>Player of the Match (MVP):</strong> {mvp.name}
                   </span>
@@ -394,74 +518,6 @@ export function MatchDetailsPage({ session }: Props) {
                   </span>
                 </div>
               )}
-
-              <div className="grid-2">
-                {snapshot.innings.map((inn) => {
-                  const topBatters = [...inn.batters]
-                    .sort((a, b) => b.runs - a.runs || a.balls - b.balls)
-                    .slice(0, 4);
-                  const topBowlers = [...inn.bowlers]
-                    .sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)
-                    .slice(0, 4);
-                  return (
-                    <div key={inn.innings_number} className="stumps-summary-inn">
-                      <div className="row-between" style={{ marginBottom: 10 }}>
-                        <strong>
-                          {getTeamNameForInnings(inn.innings_number)} — Inn {inn.innings_number}
-                        </strong>
-                        <span className="stumps-summary-score">
-                          {inn.runs}/{inn.wickets}{" "}
-                          <span style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                            ({inn.overs_display}/{inn.overs_limit})
-                          </span>
-                        </span>
-                      </div>
-
-                      <div className="stumps-summary-section">TOP BATTERS</div>
-                      {topBatters.length === 0 ? (
-                        <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                          No runs recorded.
-                        </div>
-                      ) : (
-                        topBatters.map((b) => (
-                          <div key={b.player_id} className="stumps-summary-row">
-                            <span>
-                              {b.player_id}
-                              {!b.is_out ? "*" : ""}
-                            </span>
-                            <strong>
-                              {b.runs} ({b.balls})
-                            </strong>
-                          </div>
-                        ))
-                      )}
-
-                      <div className="stumps-summary-section" style={{ marginTop: 12 }}>
-                        TOP BOWLERS
-                      </div>
-                      {topBowlers.length === 0 ? (
-                        <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                          No bowling figures yet.
-                        </div>
-                      ) : (
-                        topBowlers.map((bw) => (
-                          <div key={bw.player_id} className="stumps-summary-row">
-                            <span>{bw.player_id}</span>
-                            <strong>
-                              {bw.wickets}-{bw.runs} ({bw.overs_display})
-                            </strong>
-                          </div>
-                        ))
-                      )}
-
-                      <div className="stumps-summary-extras">
-                        CRR {inn.crr.toFixed(2)} • Extras {inn.extras.total} (wd {inn.extras.wides},
-                        nb {inn.extras.no_balls}, b {inn.extras.byes}, lb {inn.extras.leg_byes})
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           )}
 

@@ -345,7 +345,7 @@ export function BookingListPage({ session, onRequireAuth }: Props) {
             <strong>+ New Booking</strong>.
           </p>
         ) : (
-          <table>
+          <table className="compact-table">
             <thead>
               <tr>
                 <th>Code</th>
@@ -363,20 +363,20 @@ export function BookingListPage({ session, onRequireAuth }: Props) {
                   <td><strong>{b.booking_code || b.id.slice(0, 8)}</strong></td>
                   <td>
                     <div><strong>{b.ground_name || "Ground"}</strong></div>
-                    <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                    <div className="cell-sub">
                       {fmtSlot(b.slot_start_time, b.slot_end_time)}
                     </div>
                   </td>
                   <td>
                     <div>{b.customer_name || "—"}</div>
-                    <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                    <div className="cell-sub">
                       {[b.team_name, b.customer_phone].filter(Boolean).join(" • ") || "—"}
                     </div>
                   </td>
                   <td>
                     <div><strong>₹{b.amount}</strong></div>
                     {b.discount_amount > 0 && b.original_amount && (
-                      <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                      <div className="cell-sub">
                         <span style={{ textDecoration: "line-through" }}>₹{b.original_amount}</span>{" "}
                         (-₹{b.discount_amount})
                       </div>
@@ -385,76 +385,86 @@ export function BookingListPage({ session, onRequireAuth }: Props) {
                   <td>
                     <span className="role-pill">{b.status.replace("_", " ")}</span>
                   </td>
-                  <td style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
+                  <td style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
                     {b.status === "REFUNDED"
                       ? `Refunded ₹${b.refund_amount ?? 0} (${b.refund_ref || ""})`
                       : b.payment_method
                       ? `${b.payment_method} • ${b.payment_ref || ""}`
                       : b.refund_status || "—"}
                   </td>
-                  <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="ball-edit-btn"
-                      onClick={() => navigate(`/booking/${b.id}/edit`)}
-                    >
-                      Edit
-                    </button>
-                    {(b.status === "HELD" || b.status === "PENDING") && (
+                  <td>
+                    <div className="action-icons">
                       <button
                         type="button"
-                        className="ball-edit-btn"
-                        style={{ color: "var(--accent)" }}
-                        onClick={() => {
-                          setConfirmTarget(b);
-                          setConfirmAmount(String(b.amount));
-                          setConfirmNote(b.negotiation_note || "");
-                          setConfirmErrors({});
-                        }}
+                        className="icon-action-btn"
+                        title="Edit Booking"
+                        aria-label="Edit Booking"
+                        onClick={() => navigate(`/booking/${b.id}/edit`)}
                       >
-                        Confirm
+                        ✏️
                       </button>
-                    )}
-                    {isAdmin && (b.status === "CONFIRMED" || b.status === "HELD" || b.status === "PENDING") && (
-                      <button
-                        type="button"
-                        className="ball-edit-btn"
-                        onClick={() => {
-                          setPayTarget(b);
-                          setPayAmount(String(b.amount));
-                          setPayMethod("UPI");
-                          setPayRef("");
-                          setPayErrors({});
-                        }}
-                      >
-                        Mark Paid
-                      </button>
-                    )}
-                    {["HELD", "PENDING", "CONFIRMED", "PAYMENT_RECEIVED"].includes(b.status) && (
-                      <button
-                        type="button"
-                        className="ball-edit-btn"
-                        style={{ color: "var(--danger)" }}
-                        onClick={() => setCancelTarget(b)}
-                      >
-                        Cancel
-                      </button>
-                    )}
-                    {isAdmin && ["CANCELLED", "PAYMENT_RECEIVED", "CONFIRMED"].includes(b.status) && (
-                      <button
-                        type="button"
-                        className="ball-edit-btn"
-                        onClick={() => {
-                          setRefundTarget(b);
-                          setRefundAmount(String(b.amount));
-                          setRefundRef("");
-                          setRefundNote("");
-                          setRefundErrors({});
-                        }}
-                      >
-                        Refund
-                      </button>
-                    )}
+                      {(b.status === "HELD" || b.status === "PENDING") && (
+                        <button
+                          type="button"
+                          className="icon-action-btn success"
+                          title="Confirm Booking"
+                          aria-label="Confirm Booking"
+                          onClick={() => {
+                            setConfirmTarget(b);
+                            setConfirmAmount(String(b.amount));
+                            setConfirmNote(b.negotiation_note || "");
+                            setConfirmErrors({});
+                          }}
+                        >
+                          ✅
+                        </button>
+                      )}
+                      {isAdmin && (b.status === "CONFIRMED" || b.status === "HELD" || b.status === "PENDING") && (
+                        <button
+                          type="button"
+                          className="icon-action-btn"
+                          title="Mark Payment Received"
+                          aria-label="Mark Payment Received"
+                          onClick={() => {
+                            setPayTarget(b);
+                            setPayAmount(String(b.amount));
+                            setPayMethod("UPI");
+                            setPayRef("");
+                            setPayErrors({});
+                          }}
+                        >
+                          💳
+                        </button>
+                      )}
+                      {["HELD", "PENDING", "CONFIRMED", "PAYMENT_RECEIVED"].includes(b.status) && (
+                        <button
+                          type="button"
+                          className="icon-action-btn danger"
+                          title="Cancel Booking"
+                          aria-label="Cancel Booking"
+                          onClick={() => setCancelTarget(b)}
+                        >
+                          ❌
+                        </button>
+                      )}
+                      {isAdmin && ["CANCELLED", "PAYMENT_RECEIVED", "CONFIRMED"].includes(b.status) && (
+                        <button
+                          type="button"
+                          className="icon-action-btn warn"
+                          title="Process Refund"
+                          aria-label="Process Refund"
+                          onClick={() => {
+                            setRefundTarget(b);
+                            setRefundAmount(String(b.amount));
+                            setRefundRef("");
+                            setRefundNote("");
+                            setRefundErrors({});
+                          }}
+                        >
+                          ↩️
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

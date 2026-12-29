@@ -240,7 +240,7 @@ export function PlayerListPage({ session, onRequireAuth }: Props) {
             No players yet. Click <strong>+ Add Player</strong> or <strong>⬆ Import Players</strong>.
           </p>
         ) : (
-          <table>
+          <table className="compact-table">
             <thead>
               <tr>
                 {canEdit && (
@@ -286,27 +286,32 @@ export function PlayerListPage({ session, onRequireAuth }: Props) {
                     </td>
                     <td>{p.team_name || "Unassigned"}</td>
                     <td>
-                      <span className="role-pill">
-                        {meta.icon} {meta.label} ({meta.short})
+                      <span className="role-pill" title={meta.label}>
+                        {meta.icon} {meta.short}
                       </span>
                     </td>
                     {canEdit && (
-                      <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          className="ball-edit-btn"
-                          onClick={() => navigate(`/players/${p.id}/edit`)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="ball-edit-btn"
-                          style={{ color: "var(--danger)" }}
-                          onClick={() => setDeleteTarget(p)}
-                        >
-                          Delete
-                        </button>
+                      <td>
+                        <div className="action-icons">
+                          <button
+                            type="button"
+                            className="icon-action-btn"
+                            title="Edit Player"
+                            aria-label="Edit Player"
+                            onClick={() => navigate(`/players/${p.id}/edit`)}
+                          >
+                            ✏️
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-action-btn danger"
+                            title="Delete Player"
+                            aria-label="Delete Player"
+                            onClick={() => setDeleteTarget(p)}
+                          >
+                            🗑️
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>

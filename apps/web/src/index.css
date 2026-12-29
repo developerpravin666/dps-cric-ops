@@ -1169,6 +1169,259 @@ tbody tr:hover {
   color: var(--muted);
 }
 
+/* ============================================================================
+   Stumps Graphic Summary Card (uses current project theme tokens)
+   ============================================================================ */
+
+.stumps-graphic-wrap {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+.stumps-graphic-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--hero-bg);
+  border: 1px solid var(--hero-border);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+}
+
+.stumps-graphic-header {
+  position: relative;
+  padding: 26px 32px 22px;
+  overflow: hidden;
+}
+
+.stumps-graphic-ribbon-tl {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 34%;
+  height: 16px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 72% 100%, 0 100%);
+  opacity: 0.92;
+}
+
+.stumps-graphic-ribbon-tr {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 26%;
+  height: 72px;
+  background: linear-gradient(135deg, var(--live-bg) 0%, var(--accent) 100%);
+  clip-path: polygon(35% 0, 100% 0, 100% 100%, 0 100%);
+  opacity: 0.28;
+}
+
+.stumps-graphic-header-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.stumps-graphic-title {
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: var(--text);
+  line-height: 1.05;
+}
+
+.stumps-graphic-id {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.stumps-graphic-brand {
+  font-size: 0.84rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--text);
+  margin-top: 4px;
+}
+
+.stumps-graphic-body {
+  padding: 6px 32px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.stumps-graphic-inn-head {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+  gap: 20px;
+  margin-bottom: 10px;
+}
+
+.stumps-graphic-team {
+  font-size: 1.2rem;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  color: var(--accent);
+}
+
+.stumps-graphic-overs {
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.stumps-graphic-overs strong {
+  color: var(--text);
+  margin-left: 4px;
+}
+
+.stumps-graphic-score {
+  font-size: 1.6rem;
+  font-weight: 900;
+  color: var(--accent);
+  letter-spacing: -0.02em;
+}
+
+.stumps-graphic-rows {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.stumps-graphic-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  padding: 11px 16px;
+  background: var(--surface);
+}
+
+.stumps-graphic-row.alt {
+  background: var(--surface-2);
+}
+
+.stumps-graphic-cell {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.92rem;
+}
+
+.stumps-graphic-player {
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stumps-graphic-stat {
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.stumps-graphic-result {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 900;
+  font-size: 1.1rem;
+  text-align: center;
+  padding: 13px 20px;
+  letter-spacing: 0.01em;
+}
+
+.stumps-graphic-footer {
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 10px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.stumps-graphic-chevron {
+  flex: 1;
+  max-width: 240px;
+  height: 20px;
+  margin: 0 18px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 92% 0, 100% 50%, 92% 100%, 0 100%, 8% 50%);
+  opacity: 0.85;
+}
+
+.stumps-graphic-foot-brand {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .stumps-graphic-card {
+    border-radius: 14px;
+  }
+  .stumps-graphic-header,
+  .stumps-graphic-body {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .stumps-graphic-title {
+    font-size: 1.45rem;
+  }
+  .stumps-graphic-brand {
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+  }
+  .stumps-graphic-team {
+    font-size: 1rem;
+  }
+  .stumps-graphic-score {
+    font-size: 1.3rem;
+  }
+  .stumps-graphic-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .stumps-graphic-cell.bowl {
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+  }
+  .stumps-graphic-inn-head {
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .stumps-graphic-overs {
+    display: none;
+  }
+  .stumps-graphic-result {
+    font-size: 0.96rem;
+    padding: 12px 14px;
+  }
+  .stumps-graphic-footer {
+    padding: 9px 14px;
+    font-size: 0.76rem;
+  }
+  .stumps-graphic-chevron {
+    display: none;
+  }
+}
+
 .player-pick-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1388,6 +1641,68 @@ tbody tr:hover {
 
 .ball-edit-btn:hover {
   border-color: var(--accent-2);
+}
+
+.action-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.icon-action-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.88rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.08s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.icon-action-btn:hover {
+  border-color: var(--accent-2);
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.icon-action-btn.live,
+.icon-action-btn.success {
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+}
+
+.icon-action-btn.danger {
+  border-color: var(--err-border);
+  background: var(--err-bg);
+}
+
+.icon-action-btn.warn {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.cell-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.compact-table th,
+.compact-table td {
+  padding: 8px 8px;
+  font-size: 0.84rem;
+}
+
+.compact-table th {
+  font-size: 0.7rem;
 }
 
 .alert {

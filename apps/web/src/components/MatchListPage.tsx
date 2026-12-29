@@ -94,13 +94,11 @@ export function MatchListPage({ session, onRequireAuth }: Props) {
             No matches created yet. Click <strong>+ New Match</strong> to start one.
           </p>
         ) : (
-          <table>
+          <table className="compact-table">
             <thead>
               <tr>
                 <th>Match</th>
                 <th>Date</th>
-                <th>Format</th>
-                <th>Overs</th>
                 <th>Venue</th>
                 <th>Status</th>
                 <th>Actions</th>
@@ -113,54 +111,63 @@ export function MatchListPage({ session, onRequireAuth }: Props) {
                     <strong>
                       {m.team_a_name} vs {m.team_b_name}
                     </strong>
-                    {m.result_text && (
-                      <div style={{ fontSize: "0.78rem", color: "var(--accent)" }}>
-                        {m.result_text}
-                      </div>
-                    )}
+                    <div className="cell-sub">
+                      {m.match_format} • {m.overs_per_innings} ov
+                      {m.result_text ? (
+                        <span style={{ color: "var(--accent)", marginLeft: 6 }}>
+                          • {m.result_text}
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td>{formatMatchDate(m.scheduled_at)}</td>
-                  <td>{m.match_format}</td>
-                  <td>{m.overs_per_innings} ov</td>
-                  <td>{m.venue_name || "—"}</td>
+                  <td style={{ color: "var(--muted)" }}>{m.venue_name || "—"}</td>
                   <td>
                     <span className="role-pill">{m.status}</span>
                   </td>
-                  <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="ball-edit-btn"
-                      onClick={() => navigate(`/matches/${m.id}/details`)}
-                    >
-                      View Details
-                    </button>
-                    <button
-                      type="button"
-                      className="ball-edit-btn"
-                      style={{ color: "var(--accent)" }}
-                      onClick={() => navigate(`/live?match=${m.id}`)}
-                    >
-                      Live Score
-                    </button>
-                    {canScore && (
+                  <td>
+                    <div className="action-icons">
                       <button
                         type="button"
-                        className="ball-edit-btn"
-                        onClick={() => navigate(`/matches/${m.id}/edit`)}
+                        className="icon-action-btn"
+                        title="View Match Details"
+                        aria-label="View Match Details"
+                        onClick={() => navigate(`/matches/${m.id}/details`)}
                       >
-                        Edit
+                        👁
                       </button>
-                    )}
-                    {isAdmin && (
                       <button
                         type="button"
-                        className="ball-edit-btn"
-                        style={{ color: "var(--danger)" }}
-                        onClick={() => setDeleteTarget(m)}
+                        className="icon-action-btn live"
+                        title="Open Live Scorer"
+                        aria-label="Open Live Scorer"
+                        onClick={() => navigate(`/live?match=${m.id}`)}
                       >
-                        Delete
+                        🏏
                       </button>
-                    )}
+                      {canScore && (
+                        <button
+                          type="button"
+                          className="icon-action-btn"
+                          title="Edit Match"
+                          aria-label="Edit Match"
+                          onClick={() => navigate(`/matches/${m.id}/edit`)}
+                        >
+                          ✏️
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="icon-action-btn danger"
+                          title="Delete Match"
+                          aria-label="Delete Match"
+                          onClick={() => setDeleteTarget(m)}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
