@@ -10,6 +10,7 @@ import { ballEventSchema, createMatchSchema, parseOrThrow } from "../lib/schemas
 import { exportMatchReportPdf } from "../lib/exportMatchPdf";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { StumpsSummaryCard } from "./StumpsSummaryCard";
+import { WagonWheelModal, type ShotZone } from "./WagonWheelModal";
 
 interface MatchSummary {
   id: string;
@@ -230,6 +231,11 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [editingBall, setEditingBall] = useState<BallEventRecord | null>(null);
   const [endInningsConfirmOpen, setEndInningsConfirmOpen] = useState(false);
   const [matchCompleteModalOpen, setMatchCompleteModalOpen] = useState(false);
+  const [wagonRuns, setWagonRuns] = useState<number | null>(null);
+  const [shotMapEnabled, setShotMapEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem("cricops_shot_map");
+    return saved !== "false";
+  });
   const [editRuns, setEditRuns] = useState(0);
   const [editExtra, setEditExtra] = useState("NONE");
   const [editExtraRuns, setEditExtraRuns] = useState(0);
@@ -536,7 +542,8 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
       newMatchOpen ||
       nextBatterModalOpen ||
       nextBowlerModalOpen ||
-      inningsBreakModalOpen
+      inningsBreakModalOpen ||
+      wagonRuns !== null
     )
       return;
 
@@ -625,6 +632,21 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
           >
             All Matches
           </button>
+          {selectedMatchId && canScore && snapshot?.status === "INNINGS_BREAK" && currentInn && (
+            <button
+              type="button"
+              className="pad-btn primary"
+              style={{ height: 36, fontSize: "0.82rem" }}
+              onClick={() => {
+                setInn2Striker("");
+                setInn2NonStriker("");
+                setInn2Bowler("");
+                setInningsBreakModalOpen(true);
+              }}
+            >
+              Start Innings {currentInn.innings_number} →
+            </button>
+          )}
           {selectedMatchId && canScore && (
             <button
               type="button"
@@ -638,7 +660,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 }
               }}
             >
-              End Innings
+              {snapshot?.status === "COMPLETED" ? "Finish Match" : "End Innings"}
             </button>
           )}
           <button
@@ -941,15 +963,54 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 <button
                   type="button"
                   className="ball-edit-btn"
+                  title="Toggle Shot Direction Wagon Wheel for 1, 2, 3, 4, 6"
+                  onClick={() =>
+                    setShotMapEnabled((prev) => {
+                      const next = !prev;
+                      localStorage.setItem("cricops_shot_map", String(next));
+                      return next;
+                    })
+                  }
+                >
+                  {shotMapEnabled ? "🎯 Shot Map: ON" : "🎯 Shot Map: OFF"}
+                </button>
+                {snapshot.status !== "COMPLETED" && (
+                <button
+                  type="button"
+                  className="ball-edit-btn"
                   onClick={() => setShowCreaseEditor((v) => !v)}
                 >
                   {showCreaseEditor ? "Hide Players" : "⚙ Change Players"}
                 </button>
+                )}
                 <span className="shortcut-hint">
                   {canScore ? "⌨ 0-4, 6 • W Wicket • U Undo • S Swap" : "Sign in to score"}
                 </span>
               </div>
             </div>
+
+            {snapshot.status === "INNINGS_BREAK" && !isScoringLocked && canScore && (
+              <div className="alert warn row-between" style={{ marginBottom: 12 }}>
+                <span>
+                  <strong>🏏 Innings {currentInn.innings_number - 1} Complete!</strong> — Target{" "}
+                  <strong>{currentInn.target ?? "—"}</strong> runs in{" "}
+                  <strong>{currentInn.overs_limit}</strong> overs.
+                </span>
+                <button
+                  type="button"
+                  className="pad-btn primary"
+                  style={{ height: 34, fontSize: "0.82rem" }}
+                  onClick={() => {
+                    setInn2Striker("");
+                    setInn2NonStriker("");
+                    setInn2Bowler("");
+                    setInningsBreakModalOpen(true);
+                  }}
+                >
+                  Start Innings {currentInn.innings_number} →
+                </button>
+              </div>
+            )}
 
             {isScoringLocked && (
               <div className="alert success row-between" style={{ marginBottom: 12 }}>
@@ -959,15 +1020,26 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       ? `🏁 Match Completed${snapshot.result_text ? ` — ${snapshot.result_text}` : ""}`
                       : `✅ Innings ${currentInn.innings_number} Complete`}
                   </strong>{" "}
-                  — Scoring is locked. Use <strong>UNDO</strong> only if you need to revert the last ball.
+                  {snapshot.status === "COMPLETED"
+                    ? "— This match is locked and can no longer be edited."
+                    : "— Scoring is locked. Use UNDO only if you need to revert the last ball."}
                 </span>
                 <button
                   type="button"
-                  className="pad-btn danger"
+                  className="pad-btn primary"
                   style={{ height: 34, fontSize: "0.8rem" }}
-                  onClick={() => navigate("/matches")}
+                  onClick={() => {
+                    if (snapshot.status === "COMPLETED") {
+                      navigate("/matches");
+                    } else {
+                      setInn2Striker("");
+                      setInn2NonStriker("");
+                      setInn2Bowler("");
+                      setInningsBreakModalOpen(true);
+                    }
+                  }}
                 >
-                  End Innings →
+                  {snapshot.status === "COMPLETED" ? "End Match →" : "Start Innings 2 →"}
                 </button>
               </div>
             )}
@@ -986,7 +1058,13 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                   type="button"
                   className="key-btn run"
                   disabled={isScoringLocked}
-                  onClick={() => void sendEvent({ event_type: "DELIVERY", runs_off_bat: r })}
+                  onClick={() => {
+                    if (r > 0 && shotMapEnabled && canScore) {
+                      setWagonRuns(r);
+                    } else {
+                      void sendEvent({ event_type: "DELIVERY", runs_off_bat: r });
+                    }
+                  }}
                 >
                   {r}
                 </button>
@@ -995,7 +1073,13 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 type="button"
                 className="key-btn four"
                 disabled={isScoringLocked}
-                onClick={() => void sendEvent({ event_type: "DELIVERY", runs_off_bat: 4 })}
+                onClick={() => {
+                  if (shotMapEnabled && canScore) {
+                    setWagonRuns(4);
+                  } else {
+                    void sendEvent({ event_type: "DELIVERY", runs_off_bat: 4 });
+                  }
+                }}
               >
                 4
               </button>
@@ -1003,7 +1087,13 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 type="button"
                 className="key-btn six"
                 disabled={isScoringLocked}
-                onClick={() => void sendEvent({ event_type: "DELIVERY", runs_off_bat: 6 })}
+                onClick={() => {
+                  if (shotMapEnabled && canScore) {
+                    setWagonRuns(6);
+                  } else {
+                    void sendEvent({ event_type: "DELIVERY", runs_off_bat: 6 });
+                  }
+                }}
               >
                 6
               </button>
@@ -1084,7 +1174,12 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               >
                 WICKET
               </button>
-              <button type="button" className="key-btn action" onClick={() => void handleUndo()}>
+              <button
+                type="button"
+                className="key-btn action"
+                disabled={snapshot.status === "COMPLETED"}
+                onClick={() => void handleUndo()}
+              >
                 ↩ UNDO
               </button>
               <button
@@ -1098,6 +1193,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               <button
                 type="button"
                 className="key-btn action"
+                disabled={snapshot.status === "COMPLETED"}
                 onClick={() => {
                   if (!canScore) return onRequireAuth();
                   setMoreModalOpen(true);
@@ -1362,7 +1458,10 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                   </td>
                   <td>{ev.is_wicket ? ev.dismissal_type : "—"}</td>
                   <td>
-                    {!ev.is_voided && ev.event_type === "DELIVERY" && canScore && (
+                    {!ev.is_voided &&
+                      ev.event_type === "DELIVERY" &&
+                      canScore &&
+                      snapshot?.status !== "COMPLETED" && (
                       <button
                         type="button"
                         className="ball-edit-btn"
@@ -2393,18 +2492,59 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
       )}
       <ConfirmDialog
         open={endInningsConfirmOpen}
-        title="End Innings?"
-        message="This will end the current innings and take you back to the Matches screen where you can view all match details."
-        confirmLabel="End Innings"
+        title={
+          currentInn?.innings_number === 1
+            ? "End Innings 1 & Start Innings 2?"
+            : "End Innings & Finish Match?"
+        }
+        message={
+          currentInn?.innings_number === 1
+            ? "This will end Innings 1 and open the popup to select the 2nd innings batters and bowler."
+            : "This will end the current innings and take you back to the Matches screen where you can view all match details."
+        }
+        confirmLabel={currentInn?.innings_number === 1 ? "End Innings 1" : "End Innings"}
         onConfirm={() => {
+          const isFirst = currentInn?.innings_number === 1;
           setEndInningsConfirmOpen(false);
           void (async () => {
             await sendEvent({ event_type: "END_INNINGS" }, "Innings ended.");
-            navigate("/matches");
+            if (!isFirst) {
+              navigate("/matches");
+            }
           })();
         }}
         onCancel={() => setEndInningsConfirmOpen(false)}
       />
+
+      {/* STUMPS-STYLE WAGON WHEEL SHOT DIRECTION MODAL */}
+      {wagonRuns !== null && (
+        <WagonWheelModal
+          runs={wagonRuns}
+          striker={striker}
+          onSelectZone={(zone: ShotZone) => {
+            const runs = wagonRuns;
+            setWagonRuns(null);
+            void sendEvent(
+              {
+                event_type: "DELIVERY",
+                runs_off_bat: runs,
+                commentary: JSON.stringify({
+                  shot_zone: zone.key,
+                  shot_label: zone.label,
+                  angle: zone.angle,
+                }),
+              },
+              `${runs} run${runs === 1 ? "" : "s"} to ${zone.label}.`
+            );
+          }}
+          onSkip={() => {
+            const runs = wagonRuns;
+            setWagonRuns(null);
+            void sendEvent({ event_type: "DELIVERY", runs_off_bat: runs });
+          }}
+          onCancel={() => setWagonRuns(null)}
+        />
+      )}
 
       {/* MATCH COMPLETED CELEBRATION DIALOG */}
       {matchCompleteModalOpen && snapshot && (

@@ -240,7 +240,7 @@ def compute_match_snapshot(
             get_innings(3)
             continue
 
-        if ev_type in ("DELIVERY", "RETIRE_HURT", "SWAP_STRIKE") and (
+        if ev_type in ("DELIVERY", "EDIT", "RETIRE_HURT", "SWAP_STRIKE") and (
             inn.is_complete or match_status == "COMPLETED"
         ):
             raise AppError(

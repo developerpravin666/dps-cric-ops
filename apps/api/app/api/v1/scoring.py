@@ -60,6 +60,19 @@ def _match_rules(match: Match) -> dict:
     }
 
 
+def _format_result_text(
+    match: Match, team_a_name: str, team_b_name: str, raw_result: str | None, status: str
+) -> str | None:
+    res_txt = raw_result or ""
+    if status == "COMPLETED" and res_txt.startswith("Won by "):
+        a_bats_first = (match.batting_first_team_id or match.team_a_id) == match.team_a_id
+        bat_first_name = team_a_name if a_bats_first else team_b_name
+        bat_second_name = team_b_name if a_bats_first else team_a_name
+        winner_name = bat_second_name if "wicket" in res_txt.lower() else bat_first_name
+        return f"{winner_name} {res_txt[0].lower()}{res_txt[1:]}"
+    return raw_result
+
+
 def _enrich_snapshot(snapshot: dict, match: Match, team_names: dict[str, str]) -> dict:
     snapshot["team_a_name"] = match.team_a_name or team_names.get(match.team_a_id, "Team A")
     snapshot["team_b_name"] = match.team_b_name or team_names.get(match.team_b_id, "Team B")
@@ -71,14 +84,13 @@ def _enrich_snapshot(snapshot: dict, match: Match, team_names: dict[str, str]) -
         else (snapshot["team_b_name"] if match.toss_winner_team_id == match.team_b_id else None)
     )
     snapshot["round_label"] = match.round_label
-    # Prefix winning team name onto canonical result_text ("Won by X wickets/runs")
-    res_txt = snapshot.get("result_text") or ""
-    if snapshot.get("status") == "COMPLETED" and res_txt.startswith("Won by "):
-        a_bats_first = (match.batting_first_team_id or match.team_a_id) == match.team_a_id
-        bat_first_name = snapshot["team_a_name"] if a_bats_first else snapshot["team_b_name"]
-        bat_second_name = snapshot["team_b_name"] if a_bats_first else snapshot["team_a_name"]
-        winner_name = bat_second_name if "wicket" in res_txt.lower() else bat_first_name
-        snapshot["result_text"] = f"{winner_name} {res_txt[0].lower()}{res_txt[1:]}"
+    snapshot["result_text"] = _format_result_text(
+        match,
+        snapshot["team_a_name"],
+        snapshot["team_b_name"],
+        snapshot.get("result_text"),
+        str(snapshot.get("status", "")),
+    )
     return snapshot
 
 
@@ -168,7 +180,13 @@ async def list_public_matches(
             "balls_per_over": m.balls_per_over,
             "players_per_side": m.players_per_side,
             "round_label": m.round_label,
-            "result_text": m.result_text,
+            "result_text": _format_result_text(
+                m,
+                m.team_a_name or names.get(m.team_a_id, "Team A"),
+                m.team_b_name or names.get(m.team_b_id, "Team B"),
+                m.result_text,
+                m.status,
+            ),
             "scheduled_at": m.scheduled_at,
         }
         for m in matches
@@ -323,6 +341,12 @@ async def update_match(
     match = res.scalar_one_or_none()
     if match is None:
         raise AppError("MATCH_NOT_FOUND", "Match not found.", status_code=404)
+    if match.status == "COMPLETED":
+        raise AppError(
+            "MATCH_LOCKED",
+            "Completed matches are locked and cannot be edited.",
+            status_code=400,
+        )
 
     match.team_a_name = payload.team_a_name.strip()
     match.team_b_name = payload.team_b_name.strip()
@@ -538,6 +562,12 @@ async def undo_last_ball(
     match = match_res.scalar_one_or_none()
     if match is None:
         raise AppError("MATCH_NOT_FOUND", "Match not found.", status_code=404)
+    if match.status == "COMPLETED":
+        raise AppError(
+            "MATCH_LOCKED",
+            "Completed matches are locked and cannot be undone.",
+            status_code=400,
+        )
 
     last_res = await session.execute(
         select(BallEvent)

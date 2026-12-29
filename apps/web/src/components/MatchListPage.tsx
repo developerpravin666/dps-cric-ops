@@ -145,7 +145,7 @@ export function MatchListPage({ session, onRequireAuth }: Props) {
                       >
                         🏏
                       </button>
-                      {canScore && (
+                      {canScore && m.status !== "COMPLETED" && (
                         <button
                           type="button"
                           className="icon-action-btn"
