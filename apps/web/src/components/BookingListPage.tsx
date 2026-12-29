@@ -56,8 +56,8 @@ function fmtSlot(start?: string | null, end?: string | null): string {
   const s = new Date(start);
   const e = new Date(end);
   const d = s.toLocaleDateString([], { month: "short", day: "numeric" });
-  const t1 = s.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const t2 = e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const t1 = s.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+  const t2 = e.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
   return `${d} • ${t1}–${t2}`;
 }
 

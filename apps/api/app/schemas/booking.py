@@ -64,6 +64,7 @@ class GenerateSlotsRequest(BaseModel):
     start_hour: int = Field(default=6, ge=0, le=22)
     end_hour: int = Field(default=22, ge=1, le=24)
     duration_hours: int = Field(default=2, ge=1, le=6)
+    duration_minutes: int | None = Field(default=None, ge=15, le=360)
     price: float | None = Field(default=None, gt=0)
 
 
@@ -92,8 +93,30 @@ class HoldBookingRequest(BaseModel):
     negotiation_note: str | None = Field(default=None, max_length=500)
 
 
+class CustomTimeBookingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ground_id: str = Field(min_length=1)
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    start_time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    end_time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
+    ends_next_day: bool = False
+    idempotency_key: str = Field(min_length=4, max_length=128)
+    customer_name: str | None = Field(default=None, max_length=160)
+    customer_phone: str | None = Field(default=None, max_length=32)
+    team_name: str | None = Field(default=None, max_length=140)
+    notes: str | None = Field(default=None, max_length=500)
+    amount: float | None = Field(default=None, ge=0)
+    negotiation_note: str | None = Field(default=None, max_length=500)
+
+
 class BookingUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    start_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    end_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
+    ends_next_day: bool = False
     customer_name: str | None = Field(default=None, max_length=160)
     customer_phone: str | None = Field(default=None, max_length=32)
     team_name: str | None = Field(default=None, max_length=140)

@@ -109,7 +109,8 @@ export const generateSlotsSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
   start_hour: z.coerce.number().int().min(0).max(22),
   end_hour: z.coerce.number().int().min(1).max(24),
-  duration_hours: z.coerce.number().int().min(1).max(6),
+  duration_hours: z.coerce.number().int().min(1).max(6).optional().default(2),
+  duration_minutes: z.coerce.number().int().min(15).max(360).optional(),
 });
 
 export const holdBookingSchema = z.object({
@@ -130,7 +131,34 @@ export const holdBookingSchema = z.object({
   negotiation_note: z.string().trim().max(500).nullable().optional(),
 });
 
+export const customBookingSchema = z.object({
+  ground_id: z.string().min(1, "Select a ground"),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Select a valid date"),
+  start_time: z.string().regex(/^\d{2}:\d{2}$/, "Enter a valid start time"),
+  end_time: z.string().regex(/^\d{2}:\d{2}$/, "Enter a valid end time"),
+  tz_offset_minutes: z.coerce.number().int().min(-840).max(840).optional().default(0),
+  ends_next_day: z.boolean().optional().default(false),
+  idempotency_key: z.string().min(4).max(128),
+  customer_name: z.string().trim().min(1, "Customer name is required").max(160),
+  customer_phone: z
+    .string()
+    .trim()
+    .min(1, "Phone number is required")
+    .regex(/^[+\d\s-]{8,20}$/, "Enter a valid phone number"),
+  team_name: z.string().trim().max(140).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  amount: z.coerce
+    .number({ message: "Price is required" })
+    .gt(0, "Price is required and must be greater than 0"),
+  negotiation_note: z.string().trim().max(500).nullable().optional(),
+});
+
 export const updateBookingSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Select a valid date").optional(),
+  start_time: z.string().regex(/^\d{2}:\d{2}$/, "Enter a valid start time").optional(),
+  end_time: z.string().regex(/^\d{2}:\d{2}$/, "Enter a valid end time").optional(),
+  tz_offset_minutes: z.coerce.number().int().min(-840).max(840).optional().default(0),
+  ends_next_day: z.boolean().optional().default(false),
   customer_name: z.string().trim().min(1, "Customer name is required").max(160),
   customer_phone: z
     .string()

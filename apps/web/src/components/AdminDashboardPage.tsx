@@ -110,6 +110,13 @@ export function AdminDashboardPage({
   // Slot generation form
   const [slotGroundId, setSlotGroundId] = useState("");
   const [slotDate, setSlotDate] = useState(new Date().toISOString().slice(0, 10));
+  const [slotDurationMins, setSlotDurationMins] = useState(60);
+  const [slotStartHour, setSlotStartHour] = useState(6);
+  const [slotEndHour, setSlotEndHour] = useState(22);
+  const [slotGraceMins, setSlotGraceMins] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("cricops_slot_grace_minutes"));
+    return Number.isFinite(saved) && saved >= 0 ? saved : 30;
+  });
 
   // Surface form (Add / Edit)
   const [sCode, setSCode] = useState("");
@@ -405,9 +412,10 @@ export function AdminDashboardPage({
 
     const { data, fieldErrors } = validateForm(generateSlotsSchema, {
       date: slotDate,
-      start_hour: 6,
-      end_hour: 22,
-      duration_hours: 2,
+      start_hour: slotStartHour,
+      end_hour: slotEndHour,
+      duration_hours: Math.max(1, Math.round(slotDurationMins / 60)),
+      duration_minutes: slotDurationMins,
     });
     if (!data) {
       setSlotErrors(fieldErrors);
@@ -415,12 +423,17 @@ export function AdminDashboardPage({
     }
 
     try {
+      localStorage.setItem("cricops_slot_grace_minutes", String(slotGraceMins));
       const created = await apiRequest<unknown[]>(
         `/bookings/grounds/${slotGroundId}/slots/generate`,
         { method: "POST", body: JSON.stringify(data) },
         session.access_token
       );
-      setMsg(`Generated ${created.length} slots for ${slotDate}.`);
+      setMsg(
+        created.length > 0
+          ? `Generated ${created.length} (${slotDurationMins} min) slots for ${slotDate}. Grace window: ${slotGraceMins} min.`
+          : `No new slots added — overlapping slots already exist for ${slotDate}. Try a new date or clear unused slots.`
+      );
       await loadData();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to generate slots");
@@ -837,8 +850,63 @@ export function AdminDashboardPage({
               />
               {slotErrors.date && <span className="field-error">{slotErrors.date}</span>}
             </label>
+            <div className="grid-2">
+              <label className="field">
+                <span>Slot Duration</span>
+                <select
+                  value={slotDurationMins}
+                  onChange={(e) => setSlotDurationMins(Number(e.target.value))}
+                >
+                  <option value={30}>30 minutes</option>
+                  <option value={45}>45 minutes</option>
+                  <option value={60}>1 hour</option>
+                  <option value={90}>1 hour 30 minutes</option>
+                  <option value={120}>2 hours</option>
+                  <option value={180}>3 hours</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Allow Booking Grace After Start (minutes)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={slotGraceMins}
+                  onChange={(e) => {
+                    const v = Math.max(0, Number(e.target.value) || 0);
+                    setSlotGraceMins(v);
+                    localStorage.setItem("cricops_slot_grace_minutes", String(v));
+                  }}
+                />
+                <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>
+                  e.g. 30 min allows booking a 3:30 PM slot until 4:00 PM
+                </span>
+              </label>
+            </div>
+            <div className="grid-2">
+              <label className="field">
+                <span>Start Hour (24h)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={22}
+                  value={slotStartHour}
+                  onChange={(e) => setSlotStartHour(Number(e.target.value))}
+                />
+              </label>
+              <label className="field">
+                <span>End Hour (24h)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={slotEndHour}
+                  onChange={(e) => setSlotEndHour(Number(e.target.value))}
+                />
+              </label>
+            </div>
             <button type="submit" className="pad-btn primary">
-              Generate 2-Hour Slots (06:00–22:00)
+              Generate {slotDurationMins}-Min Slots ({slotStartHour}:00–{slotEndHour}:00)
             </button>
           </form>
         </div>

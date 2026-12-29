@@ -25,8 +25,8 @@
 ### C. End-to-End Ground Booking Workflow
 - **Statuses:** `HELD` / `PENDING` → `CONFIRMED` → `PAYMENT_RECEIVED` → `CANCELLED` → `REFUNDED` (plus `EXPIRED`).
 - **Negotiated Pricing:** Ground owners can edit the final `amount` (with `negotiation_note`) when creating, editing, confirming, or recording payment. `original_amount` and `discount_amount` are tracked automatically.
-- **Mandatory Booking Fields (Zod-validated):** `customer_name` (starts blank), `customer_phone` (starts blank), and `amount` (price > 0) are required on create & edit.
-- **Compact Slot Tiles:** `/booking/new` shows compact tiles with clear **`AVAILABLE`**, **`SELECTED`**, **`HELD`**, and **`BOOKED`** badges.
+- **Mandatory Booking Fields (Zod-validated):** `customer_phone` (shown first with locked **India `+91`** country-code dropdown; auto-fills returning customer name & team via `GET /bookings/lookup-customer`), `customer_name`, and `amount` (price > 0) are required on create & edit.
+- **Direct Time Booking & Timezone-Safe Midnight Overlap:** `/booking/new` and `/booking/:id/edit` show already **booked/held slots** for the selected ground & date using true interval overlap (`start < day_end AND end > day_start`) with browser `tz_offset_minutes` conversion (exact local time — e.g., 5:00 PM IST stays 5:00 PM!), support **past-midnight bookings** via **`Ends next day`** (blocking the spillover minutes on the next day too!), let users edit booking date/time cleanly, and display the **15–30 minute delay notice**.
 - **Dedicated Web Routes:**
   - `/booking` — List grid defaulting to **today's bookings**, filterable by **Date / All Dates**, **Status**, **Ground**, and **Search**, with inline actions (**Edit**, **Confirm**, **Mark Paid**, **Cancel**, **Refund**).
   - `/booking/new` — Create a new booking.

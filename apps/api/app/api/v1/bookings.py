@@ -15,6 +15,7 @@ from app.schemas.booking import (
     BookingOut,
     BookingUpdateRequest,
     ConfirmBookingRequest,
+    CustomTimeBookingRequest,
     GenerateSlotsRequest,
     GroundCreate,
     GroundOut,
@@ -287,21 +288,31 @@ async def generate_slots(
 
     day = datetime.strptime(payload.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     created: list[SlotOut] = []
-    slot_price = payload.price if payload.price is not None else float(ground.hourly_rate) * payload.duration_hours
+    step_minutes = (
+        payload.duration_minutes
+        if payload.duration_minutes is not None
+        else payload.duration_hours * 60
+    )
+    slot_price = (
+        payload.price
+        if payload.price is not None
+        else round(float(ground.hourly_rate) * (step_minutes / 60.0), 2)
+    )
 
-    hour = payload.start_hour
-    while hour + payload.duration_hours <= payload.end_hour:
-        start_time = day + timedelta(hours=hour)
-        end_time = start_time + timedelta(hours=payload.duration_hours)
+    cur_min = payload.start_hour * 60
+    end_min = payload.end_hour * 60
+    while cur_min + step_minutes <= end_min:
+        start_time = day + timedelta(minutes=cur_min)
+        end_time = start_time + timedelta(minutes=step_minutes)
         existing = await session.execute(
             select(Slot).where(
                 and_(
                     Slot.tenant_id == ctx.tenant_id,
                     Slot.ground_id == ground_id,
-                    Slot.start_time == start_time,
-                    Slot.end_time == end_time,
+                    Slot.start_time < end_time,
+                    Slot.end_time > start_time,
                 )
-            )
+            ).limit(1)
         )
         slot = existing.scalar_one_or_none()
         if slot is None:
@@ -324,16 +335,24 @@ async def generate_slots(
                     is_available=True,
                 )
             )
-        hour += payload.duration_hours
+        cur_min += step_minutes
 
     await session.commit()
     return created
+
+
+def _local_to_utc(date_str: str, hhmm: str, tz_offset_minutes: int = 0) -> datetime:
+    """Convert browser-local YYYY-MM-DD + HH:MM (with JS getTimezoneOffset) to UTC datetime."""
+    h, m = (int(x) for x in hhmm.split(":"))
+    day = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    return day + timedelta(hours=h, minutes=m) + timedelta(minutes=tz_offset_minutes)
 
 
 @router.get("/public/{tenant_slug}/grounds/{ground_id}/slots", response_model=list[SlotOut])
 async def list_ground_slots(
     ground_id: str,
     date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    tz_offset_minutes: int = Query(default=0, ge=-840, le=840),
     tenant: Tenant = Depends(resolve_public_tenant),
     session: AsyncSession = Depends(get_db),
 ) -> list[SlotOut]:
@@ -341,38 +360,14 @@ async def list_ground_slots(
     now = datetime.now(timezone.utc)
 
     conditions = [Slot.tenant_id == tenant.id, Slot.ground_id == ground_id]
-    day_start: datetime | None = None
     if date:
-        day_start = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        day_start = _local_to_utc(date, "00:00", tz_offset_minutes)
         day_end = day_start + timedelta(days=1)
-        conditions.extend([Slot.start_time >= day_start, Slot.start_time < day_end])
+        # True interval overlap so overnight bookings from the previous day appear on this date too
+        conditions.extend([Slot.start_time < day_end, Slot.end_time > day_start])
 
     slot_res = await session.execute(select(Slot).where(and_(*conditions)).order_by(Slot.start_time.asc()))
     slots = list(slot_res.scalars().all())
-
-    # Auto-generate default 2-hour slots (06:00–22:00) when a date is selected and none exist yet
-    if day_start is not None and len(slots) == 0:
-        g_res = await session.execute(
-            select(Ground).where(and_(Ground.tenant_id == tenant.id, Ground.id == ground_id))
-        )
-        ground = g_res.scalar_one_or_none()
-        if ground is not None:
-            default_price = float(ground.hourly_rate) * 2
-            new_slots: list[Slot] = []
-            for hour in range(6, 22, 2):
-                st = day_start + timedelta(hours=hour)
-                s = Slot(
-                    tenant_id=tenant.id,
-                    ground_id=ground_id,
-                    start_time=st,
-                    end_time=st + timedelta(hours=2),
-                    price=default_price,
-                )
-                session.add(s)
-                new_slots.append(s)
-            await session.flush()
-            slots = new_slots
-            await session.commit()
 
     booking_res = await session.execute(
         select(Booking).where(
@@ -481,6 +476,41 @@ async def list_all_bookings(
     return [_serialize_booking(b, g, s) for b, g, s in res.all()]
 
 
+@router.get("/lookup-customer")
+async def lookup_customer_by_phone(
+    phone: str = Query(min_length=7, max_length=32),
+    ctx: AuthContext = Depends(get_auth_context),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Lookup most recent booking customer details by phone number within the tenant."""
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) < 7:
+        return {"found": False}
+    tail = digits[-10:] if len(digits) >= 10 else digits
+
+    res = await session.execute(
+        select(Booking)
+        .where(
+            and_(
+                Booking.tenant_id == ctx.tenant_id,
+                Booking.customer_phone.is_not(None),
+                Booking.customer_phone.ilike(f"%{tail}%"),
+            )
+        )
+        .order_by(Booking.created_at.desc())
+        .limit(1)
+    )
+    b = res.scalar_one_or_none()
+    if b is None:
+        return {"found": False}
+    return {
+        "found": True,
+        "customer_name": b.customer_name or "",
+        "customer_phone": b.customer_phone or "",
+        "team_name": b.team_name or "",
+    }
+
+
 @router.get("/{booking_id}", response_model=BookingOut)
 async def get_booking_detail(
     booking_id: str,
@@ -525,6 +555,121 @@ async def create_hold(
     return BookingOut.model_validate(booking)
 
 
+@router.post("/custom", response_model=BookingOut, status_code=201)
+async def create_custom_time_booking(
+    payload: CustomTimeBookingRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ctx: AuthContext = Depends(get_auth_context),
+    session: AsyncSession = Depends(get_db),
+) -> BookingOut:
+    """Create a booking for an arbitrary user-entered time window (no pre-generated slots required)."""
+    await expire_stale_holds(session, ctx.tenant_id)
+    is_admin = ctx.is_superadmin or ctx.role in ("platform_admin", "tenant_owner", "tenant_admin")
+
+    g_res = await session.execute(
+        select(Ground).where(and_(Ground.tenant_id == ctx.tenant_id, Ground.id == payload.ground_id))
+    )
+    ground = g_res.scalar_one_or_none()
+    if ground is None:
+        raise AppError("GROUND_NOT_FOUND", "Ground not found.", status_code=404)
+
+    try:
+        start_dt = _local_to_utc(payload.date, payload.start_time, payload.tz_offset_minutes)
+        end_dt = _local_to_utc(payload.date, payload.end_time, payload.tz_offset_minutes)
+        if payload.ends_next_day or end_dt <= start_dt:
+            if payload.ends_next_day:
+                end_dt = end_dt + timedelta(days=1)
+    except ValueError as exc:
+        raise AppError("INVALID_TIME", "Enter valid start and end times.", status_code=400) from exc
+
+    if end_dt <= start_dt:
+        raise AppError(
+            "INVALID_TIME_RANGE",
+            "End time must be after start time (enable 'Ends next day' for past-midnight bookings).",
+            status_code=400,
+        )
+
+    # Check overlapping slots on this ground
+    ov_res = await session.execute(
+        select(Slot).where(
+            and_(
+                Slot.tenant_id == ctx.tenant_id,
+                Slot.ground_id == payload.ground_id,
+                Slot.start_time < end_dt,
+                Slot.end_time > start_dt,
+            )
+        )
+    )
+    overlapping = ov_res.scalars().all()
+    if overlapping:
+        ov_ids = [s.id for s in overlapping]
+        b_res = await session.execute(
+            select(Booking).where(
+                and_(
+                    Booking.tenant_id == ctx.tenant_id,
+                    Booking.slot_id.in_(ov_ids),
+                    Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                )
+            )
+        )
+        active_booking = b_res.scalars().first()
+        if active_booking is not None:
+            raise AppError(
+                "SLOT_CONFLICT",
+                "Selected time overlaps with an already booked or held slot.",
+                status_code=409,
+            )
+
+    # Reuse exact slot if present; otherwise replace unbooked/unused overlapping slots
+    exact_slot = next(
+        (s for s in overlapping if s.start_time == start_dt and s.end_time == end_dt),
+        None,
+    )
+    if exact_slot is not None:
+        slot = exact_slot
+    else:
+        for old_slot in overlapping:
+            ref_res = await session.execute(
+                select(Booking.id).where(Booking.slot_id == old_slot.id).limit(1)
+            )
+            if ref_res.scalar_one_or_none() is None:
+                await session.delete(old_slot)
+        await session.flush()
+
+        duration_hours = (end_dt - start_dt).total_seconds() / 3600.0
+        slot_price = (
+            payload.amount
+            if payload.amount is not None and payload.amount > 0
+            else round(float(ground.hourly_rate) * duration_hours, 2)
+        )
+        slot = Slot(
+            tenant_id=ctx.tenant_id,
+            ground_id=payload.ground_id,
+            start_time=start_dt,
+            end_time=end_dt,
+            price=slot_price,
+        )
+        session.add(slot)
+        await session.flush()
+
+    key = idempotency_key or payload.idempotency_key
+    booking = await hold_slot(
+        session,
+        ctx.tenant_id,
+        ctx.user_id,
+        payload.ground_id,
+        slot.id,
+        key,
+        customer_name=payload.customer_name,
+        customer_phone=payload.customer_phone,
+        team_name=payload.team_name,
+        notes=payload.notes,
+        amount=payload.amount if (is_admin or payload.amount is not None) else None,
+        negotiation_note=payload.negotiation_note if is_admin else None,
+    )
+    return BookingOut.model_validate(booking)
+
+
 @router.put("/{booking_id}", response_model=BookingOut)
 async def edit_booking(
     booking_id: str,
@@ -533,6 +678,80 @@ async def edit_booking(
     session: AsyncSession = Depends(get_db),
 ) -> BookingOut:
     is_admin = ctx.is_superadmin or ctx.role in ("platform_admin", "tenant_owner", "tenant_admin")
+
+    # Optionally update booking date/time with cross-day overlap validation
+    if payload.date and payload.start_time and payload.end_time:
+        b_res = await session.execute(
+            select(Booking).where(and_(Booking.tenant_id == ctx.tenant_id, Booking.id == booking_id))
+        )
+        existing_booking = b_res.scalar_one_or_none()
+        if existing_booking is None:
+            raise AppError("BOOKING_NOT_FOUND", "Booking not found.", status_code=404)
+
+        try:
+            start_dt = _local_to_utc(payload.date, payload.start_time, payload.tz_offset_minutes)
+            end_dt = _local_to_utc(payload.date, payload.end_time, payload.tz_offset_minutes)
+            if payload.ends_next_day:
+                end_dt = end_dt + timedelta(days=1)
+        except ValueError as exc:
+            raise AppError("INVALID_TIME", "Enter valid start and end times.", status_code=400) from exc
+
+        if end_dt <= start_dt:
+            raise AppError(
+                "INVALID_TIME_RANGE",
+                "End time must be after start time (enable 'Ends next day' for past-midnight bookings).",
+                status_code=400,
+            )
+
+        ov_res = await session.execute(
+            select(Slot).where(
+                and_(
+                    Slot.tenant_id == ctx.tenant_id,
+                    Slot.ground_id == existing_booking.ground_id,
+                    Slot.id != existing_booking.slot_id,
+                    Slot.start_time < end_dt,
+                    Slot.end_time > start_dt,
+                )
+            )
+        )
+        other_slots = ov_res.scalars().all()
+        if other_slots:
+            other_ids = [s.id for s in other_slots]
+            act_res = await session.execute(
+                select(Booking).where(
+                    and_(
+                        Booking.tenant_id == ctx.tenant_id,
+                        Booking.id != booking_id,
+                        Booking.slot_id.in_(other_ids),
+                        Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                    )
+                )
+            )
+            if act_res.scalars().first() is not None:
+                raise AppError(
+                    "SLOT_CONFLICT",
+                    "Updated time overlaps with another booked or held slot.",
+                    status_code=409,
+                )
+            for unused in other_slots:
+                ref_res = await session.execute(
+                    select(Booking.id).where(Booking.slot_id == unused.id).limit(1)
+                )
+                if ref_res.scalar_one_or_none() is None:
+                    await session.delete(unused)
+            await session.flush()
+
+        slot_res = await session.execute(
+            select(Slot).where(Slot.id == existing_booking.slot_id)
+        )
+        cur_slot = slot_res.scalar_one_or_none()
+        if cur_slot is not None:
+            cur_slot.start_time = start_dt
+            cur_slot.end_time = end_dt
+            if payload.amount is not None and payload.amount > 0 and is_admin:
+                cur_slot.price = payload.amount
+            await session.flush()
+
     booking = await update_booking(
         session,
         ctx.tenant_id,
