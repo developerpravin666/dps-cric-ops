@@ -9,6 +9,7 @@ import {
 import { ballEventSchema, createMatchSchema, parseOrThrow } from "../lib/schemas";
 import { exportMatchReportPdf } from "../lib/exportMatchPdf";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SearchableSelect } from "./SearchableSelect";
 import { StumpsSummaryCard } from "./StumpsSummaryCard";
 import { WagonWheelModal, type ShotZone } from "./WagonWheelModal";
 
@@ -197,10 +198,11 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
     team_b_id: string;
     team_b_name: string;
     batting_first_team_id: string;
-    team_a_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
-    team_b_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
-    all_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+    team_a_players: { id: string; full_name: string; nickname?: string | null; role: string; team_id?: string | null }[];
+    team_b_players: { id: string; full_name: string; nickname?: string | null; role: string; team_id?: string | null }[];
+    all_players: { id: string; full_name: string; nickname?: string | null; role: string; team_id?: string | null }[];
   } | null>(null);
+  const [playerPoolFilter, setPlayerPoolFilter] = useState<"team" | "unassigned" | "all">("team");
   const [inningsNum, setInningsNum] = useState(1);
   const [allowOverride, setAllowOverride] = useState(false);
 
@@ -219,6 +221,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [nextBatterName, setNextBatterName] = useState("");
   const [moreModalOpen, setMoreModalOpen] = useState(false);
   const [nextBatterModalOpen, setNextBatterModalOpen] = useState(false);
+  const [batterTargetSlot, setBatterTargetSlot] = useState<"auto" | "striker" | "non_striker">("auto");
   const [nextBowlerModalOpen, setNextBowlerModalOpen] = useState(false);
   const [inningsBreakModalOpen, setInningsBreakModalOpen] = useState(false);
   const [inn2Striker, setInn2Striker] = useState("");
@@ -226,6 +229,8 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
   const [inn2Bowler, setInn2Bowler] = useState("");
   const [customNextBatter, setCustomNextBatter] = useState("");
   const [customNextBowler, setCustomNextBowler] = useState("");
+  const [nextBatterSearch, setNextBatterSearch] = useState("");
+  const [nextBowlerSearch, setNextBowlerSearch] = useState("");
   const [dlsTarget, setDlsTarget] = useState("");
   const [dlsOvers, setDlsOvers] = useState("");
   const [editingBall, setEditingBall] = useState<BallEventRecord | null>(null);
@@ -316,13 +321,19 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
       team_b_id: string;
       team_b_name: string;
       batting_first_team_id: string;
-      team_a_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
-      team_b_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
-      all_players: { id: string; full_name: string; nickname?: string | null; role: string }[];
+      team_a_players: { id: string; full_name: string; nickname?: string | null; role: string; team_id?: string | null }[];
+      team_b_players: { id: string; full_name: string; nickname?: string | null; role: string; team_id?: string | null }[];
+      all_players: { id: string; full_name: string; nickname?: string | null; role: string; team_id?: string | null }[];
     }>(`/scoring/public/${tenantSlug}/matches/${selectedMatchId}/players`)
       .then((data) => {
         setMatchTeams(data);
         setRoster(data.all_players);
+        if (data.team_a_players.length === 0 && data.team_b_players.length === 0) {
+          const hasUnassigned = data.all_players.some((p) => !p.team_id);
+          setPlayerPoolFilter(hasUnassigned ? "unassigned" : "all");
+        } else {
+          setPlayerPoolFilter("team");
+        }
       })
       .catch(() => {});
   }, [selectedMatchId, tenantSlug]);
@@ -412,10 +423,13 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
         setInningsBreakModalOpen(true);
       } else if (updatedInn && !updatedInn.is_complete) {
         if (updatedInn.needs_next_batter) {
+          setBatterTargetSlot("auto");
           setCustomNextBatter("");
+          setNextBatterSearch("");
           setNextBatterModalOpen(true);
         } else if (updatedInn.needs_next_bowler) {
           setCustomNextBowler("");
+          setNextBowlerSearch("");
           setNextBowlerModalOpen(true);
         }
       }
@@ -510,16 +524,54 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
     ? matchTeams.batting_first_team_id === matchTeams.team_a_id
     : true;
   const teamAIsBatting = isOddInnings ? teamABatsFirst : !teamABatsFirst;
-  const battingTeamPlayers = matchTeams
+  const rawBattingTeamPlayers = matchTeams
     ? teamAIsBatting
       ? matchTeams.team_a_players
       : matchTeams.team_b_players
     : [];
-  const bowlingTeamPlayers = matchTeams
+  const rawBowlingTeamPlayers = matchTeams
     ? teamAIsBatting
       ? matchTeams.team_b_players
       : matchTeams.team_a_players
     : [];
+  const allClubPlayers = matchTeams?.all_players || [];
+  const unassignedPlayers = allClubPlayers.filter((p) => !p.team_id);
+
+  // Floating player support: filter between Team squad, Unassigned, or All Players
+  const battingTeamPlayers =
+    playerPoolFilter === "unassigned"
+      ? unassignedPlayers
+      : playerPoolFilter === "all"
+      ? allClubPlayers
+      : rawBattingTeamPlayers;
+  const bowlingTeamPlayers =
+    playerPoolFilter === "unassigned"
+      ? unassignedPlayers
+      : playerPoolFilter === "all"
+      ? allClubPlayers
+      : rawBowlingTeamPlayers;
+
+  const renderPoolFilter = () => (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+      {(
+        [
+          { key: "team", label: "Team Only" },
+          { key: "unassigned", label: `Unassigned (${unassignedPlayers.length})` },
+          { key: "all", label: `All Players (${allClubPlayers.length})` },
+        ] as const
+      ).map((opt) => (
+        <button
+          key={opt.key}
+          type="button"
+          className={`tab-btn ${playerPoolFilter === opt.key ? "active" : ""}`}
+          style={{ padding: "4px 10px", fontSize: "0.75rem" }}
+          onClick={() => setPlayerPoolFilter(opt.key)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
   const bowlingTeamName = matchTeams
     ? teamAIsBatting
       ? matchTeams.team_b_name
@@ -583,18 +635,18 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
       <div className="card row-between" style={{ padding: 14 }}>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <span className="kpi-label">Match</span>
-          <select
+          <SearchableSelect
             value={selectedMatchId}
-            onChange={(e) => setSelectedMatchId(e.target.value)}
-            style={{ minWidth: 260 }}
-          >
-            {matches.length === 0 && <option value="">No matches yet</option>}
-            {matches.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.team_a_name} vs {m.team_b_name} • {m.match_format} ({m.status})
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedMatchId}
+            placeholder="No matches yet"
+            searchPlaceholder="Search matches..."
+            minWidth={260}
+            options={matches.map((m) => ({
+              value: m.id,
+              label: `${m.team_a_name} vs ${m.team_b_name}`,
+              sublabel: `${m.match_format} • ${m.status}`,
+            }))}
+          />
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
@@ -798,10 +850,8 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
           <div className="card">
             <div className="row-between" style={{ marginBottom: 10 }}>
               <span className="kpi-label">Active Crease & Bowler</span>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <span style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-                  {canScore ? "Scorer mode enabled (DB + SSE)" : "Sign in as Scorer/Admin to score"}
-                </span>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {renderPoolFilter()}
                 <button
                   type="button"
                   className="ball-edit-btn"
@@ -823,19 +873,22 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                   <option key={`all-${p.id}`} value={p.full_name} />
                 ))}
               </datalist>
-              <label className="field">
+              <div className="field">
                 <span>Striker (*) — {battingTeamName}</span>
                 {battingTeamPlayers.length > 0 ? (
-                  <select value={striker} onChange={(e) => setStriker(e.target.value)}>
-                    <option value="">Select Striker</option>
-                    {battingTeamPlayers
+                  <SearchableSelect
+                    value={striker}
+                    onChange={setStriker}
+                    placeholder="Select Striker"
+                    searchPlaceholder="Search batters..."
+                    options={battingTeamPlayers
                       .filter((p) => p.full_name !== nonStriker)
-                      .map((p) => (
-                        <option key={p.id} value={p.full_name}>
-                          {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
-                        </option>
-                      ))}
-                  </select>
+                      .map((p) => ({
+                        value: p.full_name,
+                        label: p.full_name,
+                        sublabel: p.nickname ? `"${p.nickname}"` : undefined,
+                      }))}
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -843,20 +896,23 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     onChange={(e) => setStriker(e.target.value)}
                   />
                 )}
-              </label>
-              <label className="field">
+              </div>
+              <div className="field">
                 <span>Non-Striker — {battingTeamName}</span>
                 {battingTeamPlayers.length > 0 ? (
-                  <select value={nonStriker} onChange={(e) => setNonStriker(e.target.value)}>
-                    <option value="">Select Non-Striker</option>
-                    {battingTeamPlayers
+                  <SearchableSelect
+                    value={nonStriker}
+                    onChange={setNonStriker}
+                    placeholder="Select Non-Striker"
+                    searchPlaceholder="Search batters..."
+                    options={battingTeamPlayers
                       .filter((p) => p.full_name !== striker)
-                      .map((p) => (
-                        <option key={p.id} value={p.full_name}>
-                          {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
-                        </option>
-                      ))}
-                  </select>
+                      .map((p) => ({
+                        value: p.full_name,
+                        label: p.full_name,
+                        sublabel: p.nickname ? `"${p.nickname}"` : undefined,
+                      }))}
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -864,14 +920,20 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     onChange={(e) => setNonStriker(e.target.value)}
                   />
                 )}
-              </label>
-              <label className="field">
+              </div>
+              <div className="field">
                 <span>Active Bowler — {bowlingTeamName}</span>
                 {bowlingTeamPlayers.length > 0 ? (
-                  <select
+                  <SearchableSelect
                     value={bowler}
-                    onChange={(e) => {
-                      const nextBowler = e.target.value;
+                    placeholder="Select Bowler"
+                    searchPlaceholder="Search bowlers..."
+                    options={bowlingTeamPlayers.map((p) => ({
+                      value: p.full_name,
+                      label: p.full_name,
+                      sublabel: p.nickname ? `"${p.nickname}"` : undefined,
+                    }))}
+                    onChange={(nextBowler) => {
                       setBowler(nextBowler);
                       if (nextBowler && currentInn?.needs_next_bowler && canScore) {
                         void sendEvent(
@@ -886,14 +948,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                         );
                       }
                     }}
-                  >
-                    <option value="">Select Bowler</option>
-                    {bowlingTeamPlayers.map((p) => (
-                      <option key={p.id} value={p.full_name}>
-                        {p.full_name}{p.nickname ? ` (${p.nickname})` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -901,7 +956,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     onChange={(e) => setBowler(e.target.value)}
                   />
                 )}
-              </label>
+              </div>
               <label className="field">
                 <span>Innings</span>
                 <select value={inningsNum} onChange={(e) => setInningsNum(Number(e.target.value))}>
@@ -919,7 +974,18 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
           <div className="card scorer-pad-card">
             <div className="row-between" style={{ marginBottom: 12 }}>
               <div className="crease-summary">
-                <div className="crease-chip striker">
+                <button
+                  type="button"
+                  className="crease-chip striker clickable"
+                  disabled={!canScore || snapshot.status === "COMPLETED"}
+                  title="Click to select/change Striker"
+                  onClick={() => {
+                    setBatterTargetSlot("striker");
+                    setCustomNextBatter("");
+                    setNextBatterSearch("");
+                    setNextBatterModalOpen(true);
+                  }}
+                >
                   <span className="crease-role">STRIKER *</span>
                   <strong>{striker || "Select"}</strong>
                   <span className="crease-stat">
@@ -928,7 +994,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       return b ? `${b.runs} (${b.balls})` : "0 (0)";
                     })()}
                   </span>
-                </div>
+                </button>
                 <button
                   type="button"
                   className="swap-chip-btn"
@@ -938,7 +1004,18 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                 >
                   ⇄
                 </button>
-                <div className="crease-chip">
+                <button
+                  type="button"
+                  className="crease-chip clickable"
+                  disabled={!canScore || snapshot.status === "COMPLETED"}
+                  title="Click to select/change Non-Striker"
+                  onClick={() => {
+                    setBatterTargetSlot("non_striker");
+                    setCustomNextBatter("");
+                    setNextBatterSearch("");
+                    setNextBatterModalOpen(true);
+                  }}
+                >
                   <span className="crease-role">NON-STRIKER</span>
                   <strong>{nonStriker || "Select"}</strong>
                   <span className="crease-stat">
@@ -947,8 +1024,18 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       return b ? `${b.runs} (${b.balls})` : "0 (0)";
                     })()}
                   </span>
-                </div>
-                <div className="crease-chip bowler">
+                </button>
+                <button
+                  type="button"
+                  className="crease-chip bowler clickable"
+                  disabled={!canScore || snapshot.status === "COMPLETED"}
+                  title="Click to select/change Bowler"
+                  onClick={() => {
+                    setCustomNextBowler("");
+                    setNextBowlerSearch("");
+                    setNextBowlerModalOpen(true);
+                  }}
+                >
                   <span className="crease-role">BOWLER</span>
                   <strong>{bowler || "Select"}</strong>
                   <span className="crease-stat">
@@ -957,7 +1044,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                       return bw ? `${bw.wickets}-${bw.runs} (${bw.overs_display})` : "0-0 (0.0)";
                     })()}
                   </span>
-                </div>
+                </button>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <button
@@ -1763,28 +1850,31 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               )}
 
               {needsFielder && (
-              <label className="field">
+              <div className="field">
                 <span>
                   {fielderLabel} ({bowlingTeamName}) <span style={{ color: "var(--danger)" }}>*</span>
                 </span>
                 {bowlingTeamPlayers.length > 0 ? (
-                  <select
-                    className={fielderError ? "input-error" : undefined}
+                  <SearchableSelect
+                    className={fielderError ? "input-error" : ""}
                     value={fielderName}
-                    onChange={(e) => {
-                      setFielderName(e.target.value);
-                      if (e.target.value.trim()) setFielderError(null);
+                    placeholder={`Select ${dismissalType === "STUMPED" ? "Wicketkeeper" : "Fielder"}`}
+                    searchPlaceholder="Search players..."
+                    options={bowlingTeamPlayers.map((p) => ({
+                      value: p.full_name,
+                      label: p.full_name,
+                      sublabel: [
+                        p.nickname ? `"${p.nickname}"` : "",
+                        p.role === "wicket_keeper" ? "WK" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" • ") || undefined,
+                    }))}
+                    onChange={(val) => {
+                      setFielderName(val);
+                      if (val.trim()) setFielderError(null);
                     }}
-                  >
-                    <option value="">Select {dismissalType === "STUMPED" ? "Wicketkeeper" : "Fielder"}</option>
-                    {bowlingTeamPlayers.map((p) => (
-                      <option key={p.id} value={p.full_name}>
-                        {p.full_name}
-                        {p.nickname ? ` (${p.nickname})` : ""}
-                        {p.role === "wicket_keeper" ? " • WK" : ""}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -1798,7 +1888,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                   />
                 )}
                 {fielderError && <span className="field-error">{fielderError}</span>}
-              </label>
+              </div>
               )}
 
               <div className="row-between">
@@ -2167,20 +2257,23 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               )}
             </p>
             <div className="form-grid">
-              <label className="field">
+              {renderPoolFilter()}
+              <div className="field">
                 <span>Opening Striker ({battingTeamName})</span>
                 {battingTeamPlayers.length > 0 ? (
-                  <select value={inn2Striker} onChange={(e) => setInn2Striker(e.target.value)}>
-                    <option value="">Select Striker</option>
-                    {battingTeamPlayers
+                  <SearchableSelect
+                    value={inn2Striker}
+                    onChange={setInn2Striker}
+                    placeholder="Select Striker"
+                    searchPlaceholder="Search batters..."
+                    options={battingTeamPlayers
                       .filter((p) => p.full_name !== inn2NonStriker)
-                      .map((p) => (
-                        <option key={p.id} value={p.full_name}>
-                          {p.full_name}
-                          {p.nickname ? ` (${p.nickname})` : ""}
-                        </option>
-                      ))}
-                  </select>
+                      .map((p) => ({
+                        value: p.full_name,
+                        label: p.full_name,
+                        sublabel: p.nickname ? `"${p.nickname}"` : undefined,
+                      }))}
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -2189,24 +2282,23 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     onChange={(e) => setInn2Striker(e.target.value)}
                   />
                 )}
-              </label>
-              <label className="field">
+              </div>
+              <div className="field">
                 <span>Opening Non-Striker ({battingTeamName})</span>
                 {battingTeamPlayers.length > 0 ? (
-                  <select
+                  <SearchableSelect
                     value={inn2NonStriker}
-                    onChange={(e) => setInn2NonStriker(e.target.value)}
-                  >
-                    <option value="">Select Non-Striker</option>
-                    {battingTeamPlayers
+                    onChange={setInn2NonStriker}
+                    placeholder="Select Non-Striker"
+                    searchPlaceholder="Search batters..."
+                    options={battingTeamPlayers
                       .filter((p) => p.full_name !== inn2Striker)
-                      .map((p) => (
-                        <option key={p.id} value={p.full_name}>
-                          {p.full_name}
-                          {p.nickname ? ` (${p.nickname})` : ""}
-                        </option>
-                      ))}
-                  </select>
+                      .map((p) => ({
+                        value: p.full_name,
+                        label: p.full_name,
+                        sublabel: p.nickname ? `"${p.nickname}"` : undefined,
+                      }))}
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -2215,19 +2307,21 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     onChange={(e) => setInn2NonStriker(e.target.value)}
                   />
                 )}
-              </label>
-              <label className="field">
+              </div>
+              <div className="field">
                 <span>Opening Bowler ({bowlingTeamName})</span>
                 {bowlingTeamPlayers.length > 0 ? (
-                  <select value={inn2Bowler} onChange={(e) => setInn2Bowler(e.target.value)}>
-                    <option value="">Select Bowler</option>
-                    {bowlingTeamPlayers.map((p) => (
-                      <option key={p.id} value={p.full_name}>
-                        {p.full_name}
-                        {p.nickname ? ` (${p.nickname})` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    value={inn2Bowler}
+                    onChange={setInn2Bowler}
+                    placeholder="Select Bowler"
+                    searchPlaceholder="Search bowlers..."
+                    options={bowlingTeamPlayers.map((p) => ({
+                      value: p.full_name,
+                      label: p.full_name,
+                      sublabel: p.nickname ? `"${p.nickname}"` : undefined,
+                    }))}
+                  />
                 ) : (
                   <input
                     list="players-roster"
@@ -2236,7 +2330,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
                     onChange={(e) => setInn2Bowler(e.target.value)}
                   />
                 )}
-              </label>
+              </div>
               <div className="row-between">
                 <button
                   type="button"
@@ -2292,17 +2386,39 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
             <p style={{ color: "var(--muted)", fontSize: "0.86rem", marginTop: 0 }}>
               Tap the incoming batter from <strong>{battingTeamName}</strong> to continue scoring.
             </p>
+            <div style={{ marginBottom: 10 }}>{renderPoolFilter()}</div>
+            <input
+              type="text"
+              placeholder="Search batter name, nickname, or role..."
+              value={nextBatterSearch}
+              onChange={(e) => setNextBatterSearch(e.target.value)}
+              style={{ width: "100%", marginBottom: 10 }}
+            />
 
             {(() => {
               const activeOther = new Set<string>();
-              if (currentInn.striker_id) activeOther.add(currentInn.striker_id);
-              if (currentInn.non_striker_id) activeOther.add(currentInn.non_striker_id);
+              if (batterTargetSlot === "striker") {
+                if (nonStriker) activeOther.add(nonStriker);
+              } else if (batterTargetSlot === "non_striker") {
+                if (striker) activeOther.add(striker);
+              } else {
+                if (currentInn.striker_id) activeOther.add(currentInn.striker_id);
+                if (currentInn.non_striker_id) activeOther.add(currentInn.non_striker_id);
+              }
 
               const batterByName = new Map(currentInn.batters.map((b) => [b.player_id, b]));
+              const q = nextBatterSearch.trim().toLowerCase();
 
               // Sort: Did not bat (0) -> Retired Hurt RH (1) -> Out OUT (2) at very bottom
               const categorized = battingTeamPlayers
                 .filter((p) => !activeOther.has(p.full_name))
+                .filter(
+                  (p) =>
+                    !q ||
+                    p.full_name.toLowerCase().includes(q) ||
+                    (p.nickname && p.nickname.toLowerCase().includes(q)) ||
+                    p.role.toLowerCase().includes(q)
+                )
                 .map((p) => {
                   const line = batterByName.get(p.full_name);
                   const isOut = Boolean(line?.is_out);
@@ -2317,11 +2433,20 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               const pickBatter = (name: string) => {
                 const chosen = name.trim();
                 if (!chosen) return;
-                if (!currentInn.striker_id) setStriker(chosen);
-                else setNonStriker(chosen);
+                if (batterTargetSlot === "striker") {
+                  setStriker(chosen);
+                } else if (batterTargetSlot === "non_striker") {
+                  setNonStriker(chosen);
+                } else if (!currentInn.striker_id) {
+                  setStriker(chosen);
+                } else {
+                  setNonStriker(chosen);
+                }
+                setBatterTargetSlot("auto");
                 setNextBatterModalOpen(false);
                 if (currentInn.needs_next_bowler && !currentInn.is_complete) {
                   setCustomNextBowler("");
+                  setNextBowlerSearch("");
                   setNextBowlerModalOpen(true);
                 } else {
                   setStatusMsg(`${chosen} is now at the crease.`);
@@ -2411,7 +2536,7 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               <strong>{currentInn.last_over_bowler_id || "—"}</strong>).
             </p>
 
-            <label className="checkbox-row" style={{ marginBottom: 12 }}>
+            <label className="checkbox-row" style={{ marginBottom: 10 }}>
               <input
                 type="checkbox"
                 checked={allowOverride}
@@ -2419,8 +2544,25 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
               />
               Allow consecutive over override
             </label>
+            <div style={{ marginBottom: 10 }}>{renderPoolFilter()}</div>
+            <input
+              type="text"
+              placeholder="Search bowler name, nickname, or role..."
+              value={nextBowlerSearch}
+              onChange={(e) => setNextBowlerSearch(e.target.value)}
+              style={{ width: "100%", marginBottom: 10 }}
+            />
 
             {(() => {
+              const q = nextBowlerSearch.trim().toLowerCase();
+              const filteredBowlers = bowlingTeamPlayers.filter(
+                (p) =>
+                  !q ||
+                  p.full_name.toLowerCase().includes(q) ||
+                  (p.nickname && p.nickname.toLowerCase().includes(q)) ||
+                  p.role.toLowerCase().includes(q)
+              );
+
               const pickBowler = (name: string) => {
                 const chosen = name.trim();
                 if (!chosen) return;
@@ -2440,9 +2582,9 @@ export function LiveScorecardPage({ session, onRequireAuth }: Props) {
 
               return (
                 <div className="form-grid">
-                  {bowlingTeamPlayers.length > 0 && (
+                  {filteredBowlers.length > 0 && (
                     <div className="player-pick-grid">
-                      {bowlingTeamPlayers.map((p) => {
+                      {filteredBowlers.map((p) => {
                         const isLast = p.full_name === currentInn.last_over_bowler_id;
                         const fig = currentInn.bowlers.find((bw) => bw.player_id === p.full_name);
                         const disabled = isLast && !allowOverride;

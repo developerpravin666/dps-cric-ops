@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiRequest, DEFAULT_TENANT_SLUG, type AuthSession } from "../lib/api";
 import { holdBookingSchema, updateBookingSchema, validateForm } from "../lib/schemas";
+import { SearchableSelect } from "./SearchableSelect";
 import type { BookingItem } from "./BookingListPage";
 
 interface GroundItem {
@@ -215,21 +216,22 @@ export function BookingFormPage({ session, onRequireAuth }: Props) {
         {!isEdit && (
           <>
             <div className="grid-2">
-              <label className="field">
+              <div className="field">
                 <span>Ground *</span>
-                <select
+                <SearchableSelect
                   className={fieldErrors.ground_id ? "input-error" : ""}
                   value={selectedGroundId}
-                  onChange={(e) => setSelectedGroundId(e.target.value)}
-                >
-                  {grounds.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} ({g.surface})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedGroundId}
+                  placeholder="Select Ground"
+                  searchPlaceholder="Search grounds..."
+                  options={grounds.map((g) => ({
+                    value: g.id,
+                    label: g.name,
+                    sublabel: g.surface,
+                  }))}
+                />
                 {fieldErrors.ground_id && <span className="field-error">{fieldErrors.ground_id}</span>}
-              </label>
+              </div>
 
               <label className="field">
                 <span>Date *</span>

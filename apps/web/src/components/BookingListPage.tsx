@@ -8,6 +8,7 @@ import {
   validateForm,
 } from "../lib/schemas";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SearchableSelect } from "./SearchableSelect";
 
 interface GroundItem {
   id: string;
@@ -294,17 +295,19 @@ export function BookingListPage({ session, onRequireAuth }: Props) {
               ))}
             </select>
           </label>
-          <label className="field">
+          <div className="field">
             <span>Ground</span>
-            <select value={groundFilter} onChange={(e) => setGroundFilter(e.target.value)}>
-              <option value="ALL">All Grounds</option>
-              {grounds.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <SearchableSelect
+              value={groundFilter}
+              onChange={setGroundFilter}
+              placeholder="All Grounds"
+              searchPlaceholder="Search grounds..."
+              options={[
+                { value: "ALL", label: "All Grounds" },
+                ...grounds.map((g) => ({ value: g.id, label: g.name })),
+              ]}
+            />
+          </div>
           <label className="field">
             <span>Search</span>
             <input

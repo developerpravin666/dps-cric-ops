@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiRequest, DEFAULT_TENANT_SLUG, type AuthSession } from "../lib/api";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SearchableSelect } from "./SearchableSelect";
 
 export interface TeamItem {
   id: string;
@@ -112,17 +113,16 @@ export function TeamListPage({ session, onRequireAuth }: Props) {
         <div className="grid-2">
           <label className="field">
             <span>Tournament</span>
-            <select
+            <SearchableSelect
               value={tournamentFilter}
-              onChange={(e) => setTournamentFilter(e.target.value)}
-            >
-              <option value="all">All Tournaments</option>
-              {tournaments.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+              onChange={setTournamentFilter}
+              placeholder="All Tournaments"
+              searchPlaceholder="Search tournaments..."
+              options={[
+                { value: "all", label: "All Tournaments" },
+                ...tournaments.map((t) => ({ value: t.id, label: t.name })),
+              ]}
+            />
           </label>
           <label className="field">
             <span>Search</span>

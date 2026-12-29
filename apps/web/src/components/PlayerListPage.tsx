@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiRequest, type AuthSession } from "../lib/api";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SearchableSelect } from "./SearchableSelect";
 
 export type PlayerRole = "batter" | "bowler" | "all_rounder" | "wicket_keeper";
 
@@ -182,15 +183,18 @@ export function PlayerListPage({ session, onRequireAuth }: Props) {
             ))}
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <select value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
-              <option value="all">All Teams</option>
-              <option value="unassigned">Unassigned</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              value={teamFilter}
+              onChange={setTeamFilter}
+              placeholder="All Teams"
+              searchPlaceholder="Search teams..."
+              minWidth={170}
+              options={[
+                { value: "all", label: "All Teams" },
+                { value: "unassigned", label: "Unassigned" },
+                ...teams.map((t) => ({ value: t.id, label: t.name })),
+              ]}
+            />
             <input
               placeholder="Search player name..."
               value={search}
@@ -208,14 +212,17 @@ export function PlayerListPage({ session, onRequireAuth }: Props) {
         >
           <strong>{selectedIds.size} player(s) selected</strong>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <select value={bulkTeamId} onChange={(e) => setBulkTeamId(e.target.value)}>
-              <option value="">Unassigned</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              value={bulkTeamId}
+              onChange={setBulkTeamId}
+              placeholder="Unassigned"
+              searchPlaceholder="Search teams..."
+              minWidth={170}
+              options={[
+                { value: "", label: "Unassigned" },
+                ...teams.map((t) => ({ value: t.id, label: t.name })),
+              ]}
+            />
             <button
               type="button"
               className="pad-btn primary"

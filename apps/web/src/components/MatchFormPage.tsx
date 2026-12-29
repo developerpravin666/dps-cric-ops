@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiRequest, DEFAULT_TENANT_SLUG, type AuthSession } from "../lib/api";
 import { createMatchSchema, validateForm } from "../lib/schemas";
+import { SearchableSelect } from "./SearchableSelect";
 
 const FORMAT_PRESETS: Record<string, { overs: number; balls: number; players: number }> = {
   T20: { overs: 20, balls: 6, players: 11 },
@@ -187,29 +188,31 @@ export function MatchFormPage({ session, onRequireAuth }: Props) {
               )}
             </div>
             {teams.length > 0 && teamAMode === "select" ? (
-              <select
+              <SearchableSelect
                 className={fieldErrors.team_a_name ? "input-error" : ""}
                 value={teamA}
-                onChange={(e) => {
-                  if (e.target.value === CREATE_NEW_VALUE) {
+                placeholder="Select Team A"
+                searchPlaceholder="Search teams..."
+                options={[
+                  ...teams
+                    .filter((t) => t.name.toLowerCase() !== teamB.trim().toLowerCase())
+                    .map((t) => ({
+                      value: t.name,
+                      label: t.name,
+                      sublabel:
+                        typeof t.player_count === "number" ? `${t.player_count} players` : undefined,
+                    })),
+                  { value: CREATE_NEW_VALUE, label: "+ Create new team…" },
+                ]}
+                onChange={(val) => {
+                  if (val === CREATE_NEW_VALUE) {
                     setTeamAMode("new");
                     setTeamA("");
                   } else {
-                    setTeamA(e.target.value);
+                    setTeamA(val);
                   }
                 }}
-              >
-                <option value="">Select Team A</option>
-                {teams
-                  .filter((t) => t.name.toLowerCase() !== teamB.trim().toLowerCase())
-                  .map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}
-                      {typeof t.player_count === "number" ? ` (${t.player_count} players)` : ""}
-                    </option>
-                  ))}
-                <option value={CREATE_NEW_VALUE}>+ Create new team…</option>
-              </select>
+              />
             ) : (
               <input
                 className={fieldErrors.team_a_name ? "input-error" : ""}
@@ -239,29 +242,31 @@ export function MatchFormPage({ session, onRequireAuth }: Props) {
               )}
             </div>
             {teams.length > 0 && teamBMode === "select" ? (
-              <select
+              <SearchableSelect
                 className={fieldErrors.team_b_name ? "input-error" : ""}
                 value={teamB}
-                onChange={(e) => {
-                  if (e.target.value === CREATE_NEW_VALUE) {
+                placeholder="Select Team B"
+                searchPlaceholder="Search teams..."
+                options={[
+                  ...teams
+                    .filter((t) => t.name.toLowerCase() !== teamA.trim().toLowerCase())
+                    .map((t) => ({
+                      value: t.name,
+                      label: t.name,
+                      sublabel:
+                        typeof t.player_count === "number" ? `${t.player_count} players` : undefined,
+                    })),
+                  { value: CREATE_NEW_VALUE, label: "+ Create new team…" },
+                ]}
+                onChange={(val) => {
+                  if (val === CREATE_NEW_VALUE) {
                     setTeamBMode("new");
                     setTeamB("");
                   } else {
-                    setTeamB(e.target.value);
+                    setTeamB(val);
                   }
                 }}
-              >
-                <option value="">Select Team B</option>
-                {teams
-                  .filter((t) => t.name.toLowerCase() !== teamA.trim().toLowerCase())
-                  .map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}
-                      {typeof t.player_count === "number" ? ` (${t.player_count} players)` : ""}
-                    </option>
-                  ))}
-                <option value={CREATE_NEW_VALUE}>+ Create new team…</option>
-              </select>
+              />
             ) : (
               <input
                 className={fieldErrors.team_b_name ? "input-error" : ""}

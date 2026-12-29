@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { apiRequest, type AuthSession } from "../lib/api";
 import { createPlayerSchema, validateForm } from "../lib/schemas";
 import { ROLE_META, type PlayerItem, type PlayerRole } from "./PlayerListPage";
+import { SearchableSelect } from "./SearchableSelect";
 
 const ROLES: PlayerRole[] = ["batter", "bowler", "all_rounder", "wicket_keeper"];
 
@@ -29,7 +30,7 @@ export function PlayerFormPage({ session, onRequireAuth }: Props) {
     if (!session) return;
     apiRequest<{ id: string; name: string; short_code: string }[]>("/players/teams", {}, session.access_token)
       .then((list) => setTeams(list))
-      .catch(() => {});
+      .catch(() => { });
   }, [session]);
 
   useEffect(() => {
@@ -121,17 +122,23 @@ export function PlayerFormPage({ session, onRequireAuth }: Props) {
           </label>
         </div>
         <div className="grid-2">
-          <label className="field">
+          <div className="field">
             <span>Team (optional)</span>
-            <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
-              <option value="">Unassigned</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.short_code})
-                </option>
-              ))}
-            </select>
-          </label>
+            <SearchableSelect
+              value={teamId}
+              onChange={setTeamId}
+              placeholder="Unassigned"
+              searchPlaceholder="Search teams..."
+              options={[
+                { value: "", label: "Unassigned" },
+                ...teams.map((t) => ({
+                  value: t.id,
+                  label: t.name,
+                  sublabel: t.short_code,
+                })),
+              ]}
+            />
+          </div>
           <label className="field">
             <span>Jersey Number (optional)</span>
             <input
